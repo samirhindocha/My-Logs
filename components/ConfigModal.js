@@ -36,18 +36,34 @@ export default function ConfigModal({
     setSlotWindows((prev) => ({ ...prev, [slotName]: { ...prev[slotName], [field]: value } }));
   };
 
+  // Doctor visits save immediately on add/remove — unlike the rest of this form,
+  // there's no separate "Save Settings" step for them, so a logbook divider
+  // shows up right away instead of depending on the user remembering to save.
+  const persistVisits = (nextVisits) => {
+    const sorted = [...nextVisits].sort();
+    onSaveConfig({
+      ...config,
+      lastDoctorAppointment: sorted[sorted.length - 1] || '',
+      doctorVisits: sorted,
+    });
+  };
+
   const handleAddVisit = () => {
     const iso = parseDDMMYYYY(newVisitInput.trim());
     if (!iso) {
       Alert.alert('Invalid Date', 'Please enter the visit date in DD-MM-YYYY format.');
       return;
     }
-    setDoctorVisits((prev) => Array.from(new Set([...prev, iso])).sort());
+    const next = Array.from(new Set([...doctorVisits, iso])).sort();
+    setDoctorVisits(next);
     setNewVisitInput('');
+    persistVisits(next);
   };
 
   const handleRemoveVisit = (iso) => {
-    setDoctorVisits((prev) => prev.filter((d) => d !== iso));
+    const next = doctorVisits.filter((d) => d !== iso);
+    setDoctorVisits(next);
+    persistVisits(next);
   };
 
   const handleSave = () => {
@@ -111,7 +127,7 @@ export default function ConfigModal({
             </TouchableOpacity>
           </View>
           <Text style={styles.helperText}>
-            Marks a line in the logbook on each visit date to separate readings before and after a checkup. The appointment reminder (2.5 months) uses the most recent visit here.
+            Saved instantly — marks a line in the logbook on each visit date to separate readings before and after a checkup. The appointment reminder (2.5 months) uses the most recent visit here.
           </Text>
 
           <Text style={styles.fieldLabel}>Missing Log Warning (Days)</Text>

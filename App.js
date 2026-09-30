@@ -18,6 +18,7 @@ import {
   DEFAULT_CONFIG,
   setupNotifications,
   checkReminders,
+  scheduleDailyReminders,
   sendTestNotification,
 } from './utils/notifications';
 
@@ -51,11 +52,6 @@ export default function App() {
         const savedCfg = await AsyncStorage.getItem(CONFIG_STORAGE_KEY);
         const parsedCfg = savedCfg ? JSON.parse(savedCfg) : DEFAULT_CONFIG;
         if (isMounted) setConfig(parsedCfg);
-
-        // Check reminders safely inside state lifecycle
-        setTimeout(() => {
-          checkReminders(loadedEntries || [], parsedCfg);
-        }, 1200);
       } catch (err) {
         console.warn('Bootstrap warning:', err);
       } finally {
@@ -69,6 +65,14 @@ export default function App() {
       isMounted = false;
     };
   }, []);
+
+  // Rebuilds the 10 AM daily reminder schedule whenever the data it depends on changes
+  // (entries added/edited/deleted, imports, restores, settings), so reminders keep
+  // arriving on time even if the app isn't opened for days.
+  useEffect(() => {
+    if (!isReady) return;
+    scheduleDailyReminders(entries, config);
+  }, [isReady, entries, config]);
 
   useEffect(() => {
     const onBackPress = () => {
@@ -95,7 +99,6 @@ export default function App() {
     try {
       setConfig(newConfig);
       await AsyncStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(newConfig));
-      checkReminders(entries, newConfig);
     } catch (err) {
       console.warn('Config save error:', err);
     }
