@@ -25,7 +25,7 @@ const MONTHS = {
 
 // Generic RFC4180-ish CSV parser: handles quoted fields, embedded commas,
 // escaped ("") quotes, and both \n and \r\n line endings.
-const parseCsv = (text) => {
+export const parseCsv = (text) => {
   const rows = [];
   let row = [];
   let field = '';
@@ -112,7 +112,7 @@ const shiftDateBack = (dateStr) => {
 // two calendar dates. A reading logged in the early-morning tail of that window
 // (e.g. 00:29) belongs, day-wise, to the night before it — so its log-book
 // bucket date rolls back a day rather than staying on the raw CSV date.
-const resolveBucketDate = (rawDate, totalMinutes, slotName, windows) => {
+export const resolveBucketDate = (rawDate, totalMinutes, slotName, windows) => {
   const win = windows?.[slotName];
   if (!win) return { bucketDate: rawDate, rolledFromNextDay: false };
   const start = parseHHMM(win.start);
@@ -124,7 +124,7 @@ const resolveBucketDate = (rawDate, totalMinutes, slotName, windows) => {
 
 // Best-effort meal-slot guess from time of day, using the (possibly user-edited)
 // slot time windows. Anything outside every window is left as "Custom".
-const guessSlotFromMinutes = (totalMinutes, windows) => {
+export const guessSlotFromMinutes = (totalMinutes, windows) => {
   for (const slotName of CORE_SLOT_NAMES) {
     const win = windows?.[slotName];
     if (!win) continue;
@@ -136,26 +136,27 @@ const guessSlotFromMinutes = (totalMinutes, windows) => {
   return 'Custom';
 };
 
-// Builds a lexically-sortable key from a reading's raw (unshifted) CSV date and
-// time-of-day, so readings can be ordered/cutoff by real-world timestamp
-// regardless of which log-book date they end up bucketed under.
-const buildSortKey = (rawDate, totalMinutes) =>
-  `${rawDate}T${String(totalMinutes ?? 0).padStart(4, '0')}`;
+// True if an ISO YYYY-MM-DD date falls within an optional { start, end } range
+// (both inclusive ISO strings; a missing bound means open-ended).
+export const isInDateRange = (isoDate, range) => {
+  if (!range) return true;
+  if (range.start && isoDate < range.start) return false;
+  if (range.end && isoDate > range.end) return false;
+  return true;
+};
 
 // Parses a mySugr CSV export into app-ready entry objects.
 //
-// mySugr's export always contains the full history, not just what's new since
-// the last import, so `sinceSortKey` (a value previously returned as
-// `latestSortKey`) lets callers import only readings strictly after the last
-// one they already pulled in. Returns:
-//   - entries: new, app-ready entries after `sinceSortKey` (all of them if omitted)
+// mySugr's export always contains the full history, so `range` ({ start, end }
+// ISO dates, either optional) limits the import to readings whose log-book date
+// falls in that window. Callers de-duplicate against existing entries.
+// Returns:
+//   - entries: app-ready entries within `range`
 //   - skipped: rows with no usable date/reading
-//   - latestSortKey: the newest reading's sort key seen in the *whole* file
-//     (including rows at/before the cutoff) — pass this back in as
-//     `sinceSortKey` on the next import.
-export const parseMySugrCsv = (csvText, slotTimeWindows = DEFAULT_SLOT_TIME_WINDOWS, sinceSortKey = null) => {
+//   - outOfRange: valid readings left out because they fall outside `range`
+export const parseMySugrCsv = (csvText, slotTimeWindows = DEFAULT_SLOT_TIME_WINDOWS, range = null) => {
   const rows = parseCsv(csvText || '');
-  if (rows.length < 2) return { entries: [], skipped: 0, latestSortKey: sinceSortKey };
+  if (rows.length < 2) return { entries: [], skipped: 0, outOfRange: 0 };
 
   const header = rows[0].map((h) => h.trim().toLowerCase());
   const colIndex = (name) => header.indexOf(name.toLowerCase());
@@ -164,11 +165,11 @@ export const parseMySugrCsv = (csvText, slotTimeWindows = DEFAULT_SLOT_TIME_WIND
   const readingCol = colIndex('Blood Sugar Measurement (mg/dL)');
   const noteCol = colIndex('Notes') !== -1 ? colIndex('Notes') : colIndex('Note');
 
-  if (dateCol === -1 || readingCol === -1) return { entries: [], skipped: rows.length - 1, latestSortKey: sinceSortKey };
+  if (dateCol === -1 || readingCol === -1) return { entries: [], skipped: rows.length - 1, outOfRange: 0 };
 
   const entries = [];
   let skipped = 0;
-  let latestSortKey = sinceSortKey;
+  let outOfRange = 0;
 
   for (let r = 1; r < rows.length; r++) {
     const cols = rows[r];
@@ -182,15 +183,16 @@ export const parseMySugrCsv = (csvText, slotTimeWindows = DEFAULT_SLOT_TIME_WIND
     }
 
     const time = timeCol >= 0 ? parseMySugrTime(cols[timeCol]) : null;
-    const sortKey = buildSortKey(date, time ? time.totalMinutes : null);
-    if (!latestSortKey || sortKey > latestSortKey) latestSortKey = sortKey;
-
-    if (sinceSortKey && sortKey <= sinceSortKey) continue;
-
     const slot = time ? guessSlotFromMinutes(time.totalMinutes, slotTimeWindows) : 'Custom';
     const { bucketDate, rolledFromNextDay } = time
       ? resolveBucketDate(date, time.totalMinutes, slot, slotTimeWindows)
       : { bucketDate: date, rolledFromNextDay: false };
+
+    if (!isInDateRange(bucketDate, range)) {
+      outOfRange++;
+      continue;
+    }
+
     const rawNote = noteCol >= 0 ? (cols[noteCol] || '').trim() : '';
 
     entries.push({
@@ -210,5 +212,5 @@ export const parseMySugrCsv = (csvText, slotTimeWindows = DEFAULT_SLOT_TIME_WIND
     });
   }
 
-  return { entries, skipped, latestSortKey };
+  return { entries, skipped, outOfRange };
 };

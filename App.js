@@ -8,9 +8,11 @@ import TrendsView from './components/TrendsView';
 import NewEntryView from './components/NewEntryView';
 import ExportModal from './components/ExportModal';
 import ConfigModal from './components/ConfigModal';
+import ImportModal, { IMPORT_SOURCES } from './components/ImportModal';
 import { getStoredEntries, saveStoredEntries } from './utils/storage';
 import { exportLogsToPDF, exportLogsToDOCX } from './utils/exportReport';
 import { parseMySugrCsv } from './utils/mySugrImport';
+import { parseFreeStyleCsv } from './utils/freeStyleImport';
 import { exportBackup, pickAndReadBackup } from './utils/backup';
 import { MYSUGR_IMPORT_CUTOFF_KEY } from './constants/theme';
 import {
@@ -29,6 +31,7 @@ export default function App() {
   const [config, setConfig] = useState(DEFAULT_CONFIG);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
   const logScrollOffsetRef = useRef(0);
   const logScrollTargetIdRef = useRef(null);
@@ -84,6 +87,10 @@ export default function App() {
         setIsConfigOpen(false);
         return true;
       }
+      if (isImportOpen) {
+        setIsImportOpen(false);
+        return true;
+      }
       if (view === 'entry' || view === 'trends') {
         setView('log');
         return true;
@@ -93,7 +100,7 @@ export default function App() {
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => subscription.remove();
-  }, [view, isExportOpen, isConfigOpen]);
+  }, [view, isExportOpen, isConfigOpen, isImportOpen]);
 
   const handleSaveConfig = async (newConfig) => {
     try {
@@ -153,25 +160,25 @@ export default function App() {
     if (success) setIsExportOpen(false);
   };
 
-  const handleImportMySugr = async () => {
+  // Imports readings from a mySugr ("AccuCheck") or FreeStyle ("FreeStyle") CSV export,
+  // keeping only those whose log-book date falls in `range` ({ start, end } ISO
+  // dates, either may be null). Readings already in the log are skipped.
+  const handleImportReadings = async (source, range) => {
+    const sourceInfo = IMPORT_SOURCES[source];
     try {
       const picked = await DocumentPicker.getDocumentAsync({ type: '*/*' });
       if (picked.canceled || !picked.assets || !picked.assets.length) return;
 
       const csvText = await new File(picked.assets[0].uri).text();
-      const lastImportCutoff = await AsyncStorage.getItem(MYSUGR_IMPORT_CUTOFF_KEY);
-      const { entries: parsed, skipped, latestSortKey } = parseMySugrCsv(csvText, config.slotTimeWindows, lastImportCutoff);
-
-      if (latestSortKey && latestSortKey !== lastImportCutoff) {
-        await AsyncStorage.setItem(MYSUGR_IMPORT_CUTOFF_KEY, latestSortKey);
-      }
+      const parse = source === 'freestyle' ? parseFreeStyleCsv : parseMySugrCsv;
+      const { entries: parsed, skipped, outOfRange } = parse(csvText, config.slotTimeWindows, range);
 
       if (!parsed.length) {
         Alert.alert(
-          'Import Failed',
-          lastImportCutoff
-            ? 'No new readings found since your last import.'
-            : 'Could not find any readings in that file. Make sure it\'s a mySugr CSV export.'
+          'Nothing Imported',
+          outOfRange
+            ? `No readings found in the selected date range (${outOfRange} outside it).`
+            : `Could not find any readings in that file. Make sure it's a ${sourceInfo.short} CSV export.`
         );
         return;
       }
@@ -188,7 +195,7 @@ export default function App() {
           return;
         }
         existingKeys.add(key);
-        newEntries.push({ ...entry, id: `mysugr_${now}_${index}` });
+        newEntries.push({ ...entry, id: `${source}_${now}_${index}` });
       });
 
       if (newEntries.length > 0) {
@@ -197,15 +204,24 @@ export default function App() {
         await saveStoredEntries(updated);
       }
 
+      setIsImportOpen(false);
       Alert.alert(
         'Import Complete',
-        `Imported ${newEntries.length} new reading${newEntries.length === 1 ? '' : 's'}.` +
-          (duplicates ? `\n${duplicates} already imported (skipped).` : '') +
-          (skipped ? `\n${skipped} row${skipped === 1 ? '' : 's'} could not be read.` : '') +
-          `\n\nMeal-time slots were guessed from time of day — review and adjust any that look wrong.`
+        `Imported ${newEntries.length} new reading${newEntries.length === 1 ? '' : 's'} from ${sourceInfo.short}.` +
+          (duplicates ? `
+${duplicates} already in the log (skipped).` : '') +
+          (outOfRange ? `
+${outOfRange} outside the selected date range (skipped).` : '') +
+          (skipped ? `
+${skipped} row${skipped === 1 ? '' : 's'} could not be read.` : '') +
+          (newEntries.length
+            ? `
+
+Meal-time slots were guessed from time of day — review and adjust any that look wrong.`
+            : '')
       );
     } catch (err) {
-      console.warn('mySugr import error:', err);
+      console.warn(`${source} import error:`, err);
       Alert.alert('Import Failed', 'Could not read that file.');
     }
   };
@@ -339,7 +355,7 @@ export default function App() {
             setEditingEntry(null);
             setView('log');
           }}
-          onImportMySugr={handleImportMySugr}
+          onOpenImport={() => setIsImportOpen(true)}
         />
       )}
 
@@ -349,6 +365,12 @@ export default function App() {
         onClose={() => setIsExportOpen(false)}
         onExportPDF={handleExportPDF}
         onExportDOCX={handleExportDOCX}
+      />
+
+      <ImportModal
+        visible={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        onImport={handleImportReadings}
       />
 
       <ConfigModal

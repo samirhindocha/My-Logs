@@ -17,7 +17,7 @@ import { parseAccuChekDisplay } from '../utils/ocrParser';
 
 const CORE_SLOT_NAMES = SLOTS.filter((s) => s.name !== 'Custom').map((s) => s.name);
 
-export default function NewEntryView({ existingEntries = [], onSave, onCancel, editingEntry = null, onImportMySugr }) {
+export default function NewEntryView({ existingEntries = [], onSave, onCancel, editingEntry = null, onOpenImport }) {
   const isCustomEditingSlot = !!editingEntry && !CORE_SLOT_NAMES.includes(editingEntry.slot);
   const editedTimeMatch = editingEntry?.time?.match(/^(\d{1,2}:\d{2})\s*(AM|PM)$/i);
 
@@ -202,7 +202,7 @@ export default function NewEntryView({ existingEntries = [], onSave, onCancel, e
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{editingEntry ? 'Edit reading' : 'New reading'}</Text>
         <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.importBtn} onPress={onImportMySugr}>
+          <TouchableOpacity style={styles.importBtn} onPress={onOpenImport}>
             <Text style={styles.importIcon}>📥</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.cameraScanBtn} onPress={handleCaptureMeter}>

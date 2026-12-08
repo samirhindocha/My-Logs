@@ -319,7 +319,14 @@ Before Dinner: ${pmDose}`;
                     {item.rolledFromNextDay ? ' (↓)' : ''}
                   </Text>
                   {item.source === 'mysugr' && (
-                    <Text style={styles.importBadge}>📥</Text>
+                    <View style={[styles.sourceBadge, styles.sourceBadgeAcc]}>
+                      <Text style={styles.sourceBadgeText}>AccuCheck</Text>
+                    </View>
+                  )}
+                  {item.source === 'freestyle' && (
+                    <View style={[styles.sourceBadge, styles.sourceBadgeFree]}>
+                      <Text style={styles.sourceBadgeText}>FreeStyle</Text>
+                    </View>
                   )}
                 </View>
                 <Text style={styles.cardMeta}>
@@ -470,7 +477,10 @@ const styles = StyleSheet.create({
   cardMain: { flex: 1, minWidth: 0 },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   cardTitle: { fontSize: 14, fontWeight: '700', letterSpacing: -0.1, color: '#14201C' },
-  importBadge: { fontSize: 9 },
+  sourceBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5, marginLeft: 2 },
+  sourceBadgeAcc: { backgroundColor: '#0D6E5E' },
+  sourceBadgeFree: { backgroundColor: '#D97706' },
+  sourceBadgeText: { fontSize: 8.5, fontWeight: '800', color: '#fff', letterSpacing: 0.3 },
   cardMeta: { fontSize: 11, fontWeight: '500', color: '#8B9A94', marginTop: 2 },
   cardNote: { fontSize: 11, fontWeight: '500', color: '#3D4C47', fontStyle: 'italic', marginTop: 2 },
   cardRight: { alignItems: 'flex-end' },
