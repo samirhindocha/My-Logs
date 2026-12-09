@@ -5,16 +5,46 @@ import {
   View,
   SectionList,
   TouchableOpacity,
-  Modal,
   Alert,
   Platform,
   Share,
 } from 'react-native';
-import { SLOTS } from '../constants/theme';
+import { Feather } from '@expo/vector-icons';
+import { SLOTS, COLORS } from '../constants/theme';
 import { formatDateHeader, getReadingStatus } from '../utils/storage';
+import { itemCarbs, describePortion } from '../utils/carbs';
+import BottomNav from './BottomNav';
+import OptionSheet from './OptionSheet';
 
 const CORE_SLOT_NAMES = SLOTS.filter((s) => s.name !== 'Custom').map((s) => s.name);
 const FILTER_OPTIONS = ['All', ...CORE_SLOT_NAMES, 'Other'];
+const SLOT_SHORT = {
+  Fasting: 'FST',
+  'Before Lunch': 'BL',
+  'After Lunch 2hr': 'AL',
+  'Before Dinner': 'BD',
+  'After Dinner': 'AD',
+  '3 AM': '3AM',
+};
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Lists the foods counted for a reading's carbs.
+const showMeal = (item) => {
+  const lines = item.meal && item.meal.length
+    ? item.meal.map((it) => `• ${it.name} — ${describePortion(it)} — ${itemCarbs(it)} g`).join('\n')
+    : 'Carbs were typed in, not counted from foods.';
+  Alert.alert(`${item.carbs} g carbs · ${item.slot}`, lines);
+};
+
+const slotShort = (slot) => SLOT_SHORT[slot] || (slot || '?').slice(0, 3).toUpperCase();
+const toLocalIso = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// "Tue, 8 Dec"
+const formatShortToday = () => {
+  const d = new Date();
+  return `${WEEKDAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_SHORT[d.getMonth()]}`;
+};
 
 export default function LogbookView({
   entries = [],
@@ -22,8 +52,7 @@ export default function LogbookView({
   scrollOffsetRef,
   scrollTargetIdRef,
   onOpenExport,
-  onOpenConfig,
-  onGoTrends,
+  onNavigate,
   onOpenEntry,
   onEditEntry,
   onDeleteEntry,
@@ -182,61 +211,90 @@ Before Dinner: ${pmDose}`;
     );
   };
 
+  // Hero card extras for the selected slot: share of readings in the 70–140
+  // target, and the last 7 days' readings as a mini bar chart.
+  const slotAll = entries.filter(
+    (e) => e.slot === selectedAvgSlot && e.reading !== '' && e.reading != null && !isNaN(e.reading)
+  );
+  const inRangePct = slotAll.length
+    ? Math.round((slotAll.filter((e) => e.reading >= 70 && e.reading <= 140).length / slotAll.length) * 100)
+    : null;
+  const weekBars = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    const iso = toLocalIso(d);
+    const dayVals = slotAll.filter((e) => e.date === iso).map((e) => Number(e.reading));
+    if (!dayVals.length) return { key: iso, height: 6, empty: true, today: i === 6 };
+    const v = dayVals.reduce((a, b) => a + b, 0) / dayVals.length;
+    const pct = Math.min(1, Math.max(0.1, (v - 40) / 220));
+    return { key: iso, height: Math.round(pct * 64), empty: false, today: i === 6 };
+  });
+
   return (
     <View style={styles.flexOne}>
-      {/* Top Header */}
+      {/* Header */}
       <View style={styles.header}>
         <View>
-          <Text style={styles.appSubtitle}>LOGBOOK</Text>
-          <Text style={styles.appTitle}>This week</Text>
+          <Text style={styles.headerDate}>{formatShortToday()}</Text>
+          <Text style={styles.appTitle}>Logbook</Text>
         </View>
         <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.configBtn} onPress={onOpenConfig}>
-            <Text style={styles.configIcon}>⚙️</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.configBtn} onPress={() => setFilterModalOpen(true)}>
-            <Text style={styles.configIcon}>🔽</Text>
+          <TouchableOpacity style={styles.iconBtn} onPress={() => setFilterModalOpen(true)} accessibilityLabel="Filter logbook">
+            <Feather name="filter" size={19} color={COLORS.ink} />
             {slotFilter !== 'All' && <View style={styles.filterActiveDot} />}
           </TouchableOpacity>
-          <TouchableOpacity style={styles.exportBtn} onPress={onOpenExport}>
-            <Text style={styles.exportIcon}>⤓</Text>
-            <Text style={styles.exportBtnText}>Export</Text>
+          <TouchableOpacity style={[styles.iconBtn, styles.iconBtnAccent]} onPress={onOpenExport} accessibilityLabel="Export logs">
+            <Feather name="download" size={19} color={COLORS.onAccent} />
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Summary Cards */}
-      <View style={styles.statsContainer}>
-        <TouchableOpacity style={styles.statBoxPrimary} onPress={() => setPickerOpen(true)}>
-          <View style={styles.metricHeaderRow}>
-            <Text style={styles.statLabelPrimary}>Avg {selectedAvgSlot}</Text>
-            <Text style={styles.chevronIcon}>▾</Text>
+      {/* Hero: slot average */}
+      <View style={styles.summary}>
+        <View style={styles.hero}>
+          <View style={styles.heroLeft}>
+            <TouchableOpacity style={styles.heroPill} onPress={() => setPickerOpen(true)}>
+              <Text style={styles.heroPillText}>{selectedAvgSlot} avg</Text>
+              <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
+            </TouchableOpacity>
+            <View style={styles.rowBaseline}>
+              <Text style={styles.heroValue}>{avgValue}</Text>
+              {avgValue !== '—' && <Text style={styles.heroUnit}> mg/dL</Text>}
+            </View>
+            <Text style={styles.heroSub}>
+              {inRangePct !== null ? `${inRangePct}% of readings in range` : 'No readings for this slot yet'}
+            </Text>
           </View>
-          <View style={styles.rowBaseline}>
-            <Text style={styles.statValuePrimary}>{avgValue}</Text>
-            {avgValue !== '—' && <Text style={styles.unitPrimary}> mg/dL</Text>}
+          <View style={styles.heroBars} accessible={false}>
+            {weekBars.map((b) => (
+              <View
+                key={b.key}
+                style={[
+                  styles.heroBar,
+                  { height: b.height },
+                  b.today && !b.empty && styles.heroBarToday,
+                  b.empty && styles.heroBarEmpty,
+                ]}
+              />
+            ))}
           </View>
-          <Text style={styles.statSubPrimary}>Tap to change slot</Text>
-        </TouchableOpacity>
+        </View>
 
-        <View style={styles.statBoxSecondary}>
-          <Text style={styles.statLabelSecondary}>Units today</Text>
-          <View style={styles.unitsSplitRow}>
-            <View style={styles.unitsSplitCol}>
-              <Text style={styles.unitsSplitValue}>
-                {morningUnits || '—'}
-                {morningUnits ? <Text style={styles.unitsSplitUnit}>u</Text> : null}
-              </Text>
-              <Text style={styles.unitsSplitLabel}>Morning</Text>
-            </View>
-            <View style={styles.unitsSplitDivider} />
-            <View style={styles.unitsSplitCol}>
-              <Text style={styles.unitsSplitValue}>
-                {eveningUnits || '—'}
-                {eveningUnits ? <Text style={styles.unitsSplitUnit}>u</Text> : null}
-              </Text>
-              <Text style={styles.unitsSplitLabel}>Evening</Text>
-            </View>
+        {/* Doses */}
+        <View style={styles.doseRow}>
+          <View style={styles.doseCard}>
+            <Text style={styles.doseLabel}>Morning dose</Text>
+            <Text style={styles.doseValue}>
+              {morningUnits || '—'}
+              {morningUnits ? <Text style={styles.doseUnit}> units</Text> : null}
+            </Text>
+          </View>
+          <View style={styles.doseCard}>
+            <Text style={styles.doseLabel}>Evening dose</Text>
+            <Text style={styles.doseValue}>
+              {eveningUnits || '—'}
+              {eveningUnits ? <Text style={styles.doseUnit}> units</Text> : null}
+            </Text>
           </View>
         </View>
       </View>
@@ -270,6 +328,7 @@ Before Dinner: ${pmDose}`;
         }}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
+            <Feather name="clipboard" size={32} color={COLORS.placeholder} />
             <Text style={styles.emptyTitle}>{entries.length === 0 ? 'No logs yet' : 'No matching records'}</Text>
             <Text style={styles.emptySub}>
               {entries.length === 0 ? "Tap '+' below to add your first reading" : 'Try a different filter'}
@@ -281,19 +340,23 @@ Before Dinner: ${pmDose}`;
             {doctorVisitSet.has(dateStr) && (
               <View style={styles.doctorVisitDivider}>
                 <View style={styles.doctorVisitLine} />
-                <Text style={styles.doctorVisitLabel}>🩺 Doctor Visit</Text>
+                <View style={styles.doctorVisitChip}>
+                  <Feather name="user-check" size={12} color={COLORS.accent} />
+                  <Text style={styles.doctorVisitLabel}>Doctor visit</Text>
+                </View>
                 <View style={styles.doctorVisitLine} />
               </View>
             )}
             <View style={styles.dateGroupHeader}>
               <Text style={styles.dateGroupTitle}>{formatDateHeader(dateStr)}</Text>
-              <View style={styles.divider} />
               {data.length > 0 && (
                 <TouchableOpacity
                   style={styles.dayExportBtn}
                   onPress={() => handleExportSingleDay(dateStr)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <Text style={styles.dayExportText}>📄 Export Day</Text>
+                  <Feather name="share-2" size={13} color={COLORS.accent} />
+                  <Text style={styles.dayExportText}>Export day</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -307,54 +370,68 @@ Before Dinner: ${pmDose}`;
           if (item.pm) doseMeta.push(`${item.pm}u PM`);
           if (item.extra) doseMeta.push(`${item.extra}u Ext`);
 
-          const displayVal = item.reading;
-
           return (
             <View style={[styles.card, item.hidden && styles.cardHidden]}>
-              <View style={[styles.colorDot, { backgroundColor: status.color }]} />
+              <View style={[styles.slotTag, { backgroundColor: status.bg }]}>
+                <Text style={[styles.slotTagText, { color: status.color }]}>{slotShort(item.slot)}</Text>
+              </View>
               <View style={styles.cardMain}>
                 <View style={styles.cardTitleRow}>
-                  <Text style={styles.cardTitle}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
                     {item.slot}
                     {item.rolledFromNextDay ? ' (↓)' : ''}
                   </Text>
                   {item.source === 'mysugr' && (
                     <View style={[styles.sourceBadge, styles.sourceBadgeAcc]}>
-                      <Text style={styles.sourceBadgeText}>AccuCheck</Text>
+                      <Text style={styles.sourceBadgeText}>A</Text>
                     </View>
                   )}
                   {item.source === 'freestyle' && (
                     <View style={[styles.sourceBadge, styles.sourceBadgeFree]}>
-                      <Text style={styles.sourceBadgeText}>FreeStyle</Text>
+                      <Text style={styles.sourceBadgeText}>F</Text>
                     </View>
                   )}
+                  {item.carbs != null && (
+                    <TouchableOpacity
+                      style={styles.carbChip}
+                      onPress={() => showMeal(item)}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                      accessibilityLabel={`${item.carbs} grams of carbs, show foods`}
+                    >
+                      <Feather name="pie-chart" size={10} color={COLORS.accent} />
+                      <Text style={styles.carbChipText}>{item.carbs} g</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
-                <Text style={styles.cardMeta}>
-                  {doseMeta.length ? doseMeta.join('  ·  ') : 'No dose recorded'}
+                <Text style={styles.cardMeta} numberOfLines={1}>
+                  {doseMeta.length ? doseMeta.join(' · ') : 'No dose recorded'}
                 </Text>
                 {item.note ? (
-                  <Text style={styles.cardNote} numberOfLines={2}>
-                    📝 {item.note}
-                  </Text>
+                  <View style={styles.cardNoteRow}>
+                    <Feather name="file-text" size={11} color={COLORS.muted} style={styles.cardNoteIcon} />
+                    <Text style={styles.cardNote} numberOfLines={2}>{item.note}</Text>
+                  </View>
                 ) : null}
               </View>
 
               <View style={styles.cardRight}>
-                <Text style={[styles.cardValue, { color: status.color }]}>
-                  {displayVal}
-                </Text>
-                <Text style={styles.cardStatus}>{status.text}</Text>
+                <Text style={[styles.cardValue, { color: status.color }]}>{item.reading}</Text>
+                <Text style={[styles.cardStatus, { color: status.color }]}>{status.text}</Text>
               </View>
 
               <View style={styles.actionColumn}>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => onEditEntry(item)}>
-                  <Text style={styles.actionIcon}>✏️</Text>
+                <TouchableOpacity style={styles.actionBtn} onPress={() => onEditEntry(item)} accessibilityLabel="Edit reading">
+                  <Feather name="edit-2" size={15} color={COLORS.muted} />
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => onToggleHideEntry(item.id)}>
-                  <Text style={styles.actionIcon}>{item.hidden ? '🚫' : '👁'}</Text>
+                <TouchableOpacity
+                  style={styles.actionBtn}
+                  onPress={() => onToggleHideEntry(item.id)}
+                  accessibilityLabel={item.hidden ? 'Show reading' : 'Hide reading'}
+                >
+                  <Feather name={item.hidden ? 'eye-off' : 'eye'} size={15} color={COLORS.muted} />
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => handleDeletePress(item.id)}>
-                  <Text style={styles.actionIcon}>🗑</Text>
+                <TouchableOpacity style={styles.actionBtn} onPress={() => handleDeletePress(item.id)} accessibilityLabel="Delete reading">
+                  <Feather name="trash-2" size={15} color={COLORS.danger} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -362,146 +439,101 @@ Before Dinner: ${pmDose}`;
         }}
       />
 
-      {/* Avg Slot Picker Modal */}
-      <Modal visible={pickerOpen} transparent animationType="fade">
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setPickerOpen(false)}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Choose Slot Average</Text>
-            {SLOTS.filter((s) => s.name !== 'Custom').map((s) => (
-              <TouchableOpacity
-                key={s.name}
-                style={[styles.pickerOption, selectedAvgSlot === s.name && styles.pickerOptionActive]}
-                onPress={() => {
-                  setSelectedAvgSlot(s.name);
-                  setPickerOpen(false);
-                }}
-              >
-                <Text style={[styles.pickerOptionText, selectedAvgSlot === s.name && styles.pickerOptionTextActive]}>
-                  {s.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      {/* Avg Slot Picker */}
+      <OptionSheet
+        visible={pickerOpen}
+        title="Choose slot average"
+        options={CORE_SLOT_NAMES}
+        selected={selectedAvgSlot}
+        onSelect={(opt) => {
+          setSelectedAvgSlot(opt);
+          setPickerOpen(false);
+        }}
+        onClose={() => setPickerOpen(false)}
+      />
 
-      {/* Filter Modal */}
-      <Modal visible={filterModalOpen} transparent animationType="fade">
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setFilterModalOpen(false)}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Filter Logbook</Text>
-            {FILTER_OPTIONS.map((opt) => (
-              <TouchableOpacity
-                key={opt}
-                style={[styles.pickerOption, slotFilter === opt && styles.pickerOptionActive]}
-                onPress={() => {
-                  setSlotFilter(opt);
-                  setFilterModalOpen(false);
-                }}
-              >
-                <Text style={[styles.pickerOptionText, slotFilter === opt && styles.pickerOptionTextActive]}>
-                  {opt}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      {/* Filter */}
+      <OptionSheet
+        visible={filterModalOpen}
+        title="Filter logbook"
+        options={FILTER_OPTIONS}
+        selected={slotFilter}
+        onSelect={(opt) => {
+          setSlotFilter(opt);
+          setFilterModalOpen(false);
+        }}
+        onClose={() => setFilterModalOpen(false)}
+      />
 
-      {/* Floating Bottom Nav */}
-      <View style={styles.bottomNavContainer}>
-        <View style={styles.bottomNav}>
-          <TouchableOpacity style={[styles.tabBtn, styles.tabBtnActive]}>
-            <Text style={[styles.tabText, styles.tabTextActive]}>Logbook</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.tabBtn} onPress={onGoTrends}>
-            <Text style={styles.tabText}>Trends</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.addBtn} onPress={onOpenEntry}>
-            <Text style={styles.addBtnText}>+</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <BottomNav active="log" onNavigate={onNavigate} onAdd={onOpenEntry} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  flexOne: { flex: 1, backgroundColor: '#FBF9F4' },
-  header: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  flexOne: { flex: 1, backgroundColor: COLORS.bg },
+  header: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerDate: { fontSize: 13, fontWeight: '500', color: COLORS.muted },
+  appTitle: { fontSize: 28, fontWeight: '800', letterSpacing: -0.6, color: COLORS.ink, marginTop: 2 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  configBtn: { backgroundColor: '#F0EDE5', padding: 8, borderRadius: 12, position: 'relative' },
-  configIcon: { fontSize: 16 },
-  filterActiveDot: { position: 'absolute', top: 5, right: 5, width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#0D6E5E', borderWidth: 1.5, borderColor: '#F0EDE5' },
-  appSubtitle: { fontSize: 11, fontWeight: '700', letterSpacing: 1.4, textTransform: 'uppercase', color: '#8B9A94' },
-  appTitle: { fontSize: 27, fontWeight: '800', letterSpacing: -0.5, color: '#14201C', marginTop: 3 },
-  exportBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#0D6E5E', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, gap: 5 },
-  exportIcon: { color: '#EAF6F2', fontSize: 14, fontWeight: '800' },
-  exportBtnText: { color: '#EAF6F2', fontWeight: '700', fontSize: 12.5 },
-  statsContainer: { paddingHorizontal: 20, flexDirection: 'row', gap: 10 },
-  statBoxPrimary: { flex: 1, backgroundColor: '#0D6E5E', borderRadius: 18, padding: 14 },
-  metricHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  chevronIcon: { color: '#EAF6F2', fontSize: 14 },
-  statLabelPrimary: { fontSize: 10, fontWeight: '700', color: '#EAF6F2', opacity: 0.85, textTransform: 'uppercase', letterSpacing: 0.8 },
-  statValuePrimary: { fontSize: 28, fontWeight: '800', color: '#EAF6F2', letterSpacing: -0.5 },
-  unitPrimary: { fontSize: 11, fontWeight: '600', color: '#EAF6F2', opacity: 0.75 },
-  statSubPrimary: { fontSize: 11, fontWeight: '500', color: '#EAF6F2', opacity: 0.75, marginTop: 2 },
-  statBoxSecondary: { flex: 1, backgroundColor: '#fff', borderWidth: 1, borderColor: 'rgba(20,32,28,0.09)', borderRadius: 18, padding: 14 },
-  statLabelSecondary: { fontSize: 10, fontWeight: '700', color: '#8B9A94', textTransform: 'uppercase', letterSpacing: 1 },
-  statValueSecondary: { fontSize: 28, fontWeight: '800', color: '#14201C', letterSpacing: -0.5 },
-  unitSecondary: { fontSize: 11, fontWeight: '600', color: '#8B9A94' },
-  statSubSecondary: { fontSize: 11, fontWeight: '500', color: '#8B9A94', marginTop: 2 },
-  unitsSplitRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 10 },
-  unitsSplitCol: { flex: 1 },
-  unitsSplitValue: { fontSize: 20, fontWeight: '800', color: '#14201C', letterSpacing: -0.5 },
-  unitsSplitUnit: { fontSize: 11, fontWeight: '600', color: '#8B9A94' },
-  unitsSplitLabel: { fontSize: 10, fontWeight: '600', color: '#8B9A94', marginTop: 1 },
-  unitsSplitDivider: { width: 1, height: 26, backgroundColor: 'rgba(20,32,28,0.09)' },
-  rowBaseline: { flexDirection: 'row', alignItems: 'baseline', marginTop: 4 },
+  iconBtn: { width: 44, height: 44, borderRadius: 14, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  iconBtnAccent: { backgroundColor: COLORS.accent, borderColor: COLORS.accent },
+  filterActiveDot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.accent, borderWidth: 1.5, borderColor: COLORS.surface },
+
+  summary: { paddingHorizontal: 20, gap: 12 },
+  hero: { backgroundColor: COLORS.hero, borderRadius: 24, paddingVertical: 16, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  heroLeft: { flex: 1, gap: 6 },
+  heroPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999 },
+  heroPillText: { color: COLORS.onAccent, fontSize: 12.5, fontWeight: '600' },
+  rowBaseline: { flexDirection: 'row', alignItems: 'baseline' },
+  heroValue: { fontSize: 44, fontWeight: '800', color: COLORS.onAccent, letterSpacing: -1.5 },
+  heroUnit: { fontSize: 14, fontWeight: '600', color: COLORS.heroMuted },
+  heroSub: { fontSize: 12.5, fontWeight: '500', color: COLORS.heroMuted },
+  heroBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 5, height: 64, marginLeft: 12 },
+  heroBar: { width: 9, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.3)' },
+  heroBarToday: { backgroundColor: COLORS.heroHighlight },
+  heroBarEmpty: { backgroundColor: 'rgba(255,255,255,0.1)' },
+
+  doseRow: { flexDirection: 'row', gap: 12 },
+  doseCard: { flex: 1, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14 },
+  doseLabel: { fontSize: 12, fontWeight: '600', color: COLORS.muted },
+  doseValue: { fontSize: 22, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.4, marginTop: 2 },
+  doseUnit: { fontSize: 13, fontWeight: '600', color: COLORS.muted },
+
   listFlex: { flex: 1 },
-  listContent: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 110, flexGrow: 1 },
-  emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: 60 },
-  emptyTitle: { fontSize: 18, fontWeight: '800', color: '#14201C', marginBottom: 4 },
-  emptySub: { fontSize: 13, color: '#8B9A94' },
-  doctorVisitDivider: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 22, marginBottom: 4 },
-  doctorVisitLine: { flex: 1, height: 2, borderRadius: 1, backgroundColor: '#0D6E5E' },
-  doctorVisitLabel: { fontSize: 10.5, fontWeight: '800', color: '#0D6E5E', letterSpacing: 0.6, textTransform: 'uppercase' },
-  dateGroupHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16, marginBottom: 9 },
-  dateGroupTitle: { fontSize: 12, fontWeight: '700', color: '#14201C', letterSpacing: 0.4 },
-  divider: { flex: 1, height: 1, backgroundColor: 'rgba(20,32,28,0.09)' },
-  dayExportBtn: { backgroundColor: '#F0EDE5', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  dayExportText: { fontSize: 11, fontWeight: '700', color: '#3D4C47' },
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: 'rgba(20,32,28,0.09)', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8, gap: 10 },
-  cardHidden: { opacity: 0.4, backgroundColor: '#F0EDE5' },
-  colorDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
-  cardMain: { flex: 1, minWidth: 0 },
-  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  cardTitle: { fontSize: 14, fontWeight: '700', letterSpacing: -0.1, color: '#14201C' },
-  sourceBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5, marginLeft: 2 },
-  sourceBadgeAcc: { backgroundColor: '#0D6E5E' },
-  sourceBadgeFree: { backgroundColor: '#D97706' },
-  sourceBadgeText: { fontSize: 8.5, fontWeight: '800', color: '#fff', letterSpacing: 0.3 },
-  cardMeta: { fontSize: 11, fontWeight: '500', color: '#8B9A94', marginTop: 2 },
-  cardNote: { fontSize: 11, fontWeight: '500', color: '#3D4C47', fontStyle: 'italic', marginTop: 2 },
+  listContent: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 100, flexGrow: 1 },
+  emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: 60, gap: 6 },
+  emptyTitle: { fontSize: 18, fontWeight: '800', color: COLORS.ink, marginTop: 6 },
+  emptySub: { fontSize: 13, color: COLORS.muted },
+  doctorVisitDivider: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 22, marginBottom: 2 },
+  doctorVisitLine: { flex: 1, height: 1.5, backgroundColor: COLORS.accent, opacity: 0.4 },
+  doctorVisitChip: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.accentSoft, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  doctorVisitLabel: { fontSize: 11, fontWeight: '700', color: COLORS.accent },
+  dateGroupHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 18, marginBottom: 8 },
+  dateGroupTitle: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
+  dayExportBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dayExportText: { fontSize: 13, fontWeight: '600', color: COLORS.accent },
+
+  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 11, marginBottom: 8, gap: 10 },
+  cardHidden: { opacity: 0.45 },
+  slotTag: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  slotTagText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
+  cardMain: { flex: 1, minWidth: 0, gap: 2 },
+  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  cardTitle: { flexShrink: 1, fontSize: 14.5, fontWeight: '700', color: COLORS.ink },
+  sourceBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },
+  sourceBadgeAcc: { backgroundColor: COLORS.acc },
+  sourceBadgeFree: { backgroundColor: COLORS.free },
+  sourceBadgeText: { fontSize: 10, fontWeight: '800', color: COLORS.onAccent },
+  carbChip: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: COLORS.accentSoft, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  carbChipText: { fontSize: 10.5, fontWeight: '800', color: COLORS.accent },
+  cardMeta: { fontSize: 12, fontWeight: '500', color: COLORS.muted },
+  cardNoteRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4, marginTop: 1 },
+  cardNoteIcon: { marginTop: 2 },
+  cardNote: { flex: 1, fontSize: 11.5, fontWeight: '500', color: COLORS.muted, fontStyle: 'italic' },
   cardRight: { alignItems: 'flex-end' },
-  cardValue: { fontSize: 18, fontWeight: '800', letterSpacing: -0.5 },
-  cardStatus: { fontSize: 9.5, fontWeight: '700', color: '#8B9A94', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 1 },
-  actionColumn: { flexDirection: 'row', gap: 6, paddingLeft: 4 },
-  actionBtn: { padding: 4 },
-  actionIcon: { fontSize: 13 },
-  bottomNavContainer: { position: 'absolute', left: 0, right: 0, bottom: 14, paddingHorizontal: 18 },
-  bottomNav: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#14201C', borderRadius: 22, padding: 8, shadowColor: '#14201C', shadowOpacity: 0.24, shadowRadius: 12, elevation: 6 },
-  tabBtn: { flex: 1, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  tabBtnActive: { backgroundColor: 'rgba(255,255,255,0.12)' },
-  tabText: { color: 'rgba(251,249,244,0.55)', fontWeight: '700', fontSize: 13.5 },
-  tabTextActive: { color: '#FBF9F4' },
-  addBtn: { width: 52, height: 44, borderRadius: 16, backgroundColor: '#83E0CE', alignItems: 'center', justifyContent: 'center' },
-  addBtnText: { fontSize: 25, fontWeight: '600', color: '#053C33' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalCard: { width: '100%', maxWidth: 300, backgroundColor: '#FBF9F4', borderRadius: 20, padding: 18 },
-  modalTitle: { fontSize: 16, fontWeight: '800', color: '#14201C', marginBottom: 12 },
-  pickerOption: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, marginBottom: 4 },
-  pickerOptionActive: { backgroundColor: '#0D6E5E' },
-  pickerOptionText: { fontSize: 14, fontWeight: '700', color: '#14201C' },
-  pickerOptionTextActive: { color: '#EAF6F2' },
+  cardValue: { fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
+  cardStatus: { fontSize: 9.5, fontWeight: '700', letterSpacing: 0.3, marginTop: 1 },
+  actionColumn: { gap: 2, marginLeft: 2 },
+  actionBtn: { width: 30, height: 26, alignItems: 'center', justifyContent: 'center' },
 });

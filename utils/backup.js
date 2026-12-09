@@ -1,5 +1,6 @@
 // Full backup/restore of everything the app persists: log entries, app config
-// (reminder settings + slot time windows), and the mySugr import cutoff marker.
+// (reminder settings + slot time windows), the mySugr import cutoff marker, and
+// the carb counter's own foods and saved meals, and lab HbA1c / weight records.
 // Plain JSON file — no encryption.
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
@@ -17,7 +18,7 @@ const buildBackupFileName = () => {
 
 // Bundles all persisted data into a JSON backup file and opens the share
 // sheet so the user can save it wherever they like.
-export const exportBackup = async ({ entries, config, mysugrCutoff }) => {
+export const exportBackup = async ({ entries, config, mysugrCutoff, carbData, labRecords }) => {
   const payload = JSON.stringify({
     magic: BACKUP_MAGIC,
     version: BACKUP_FORMAT_VERSION,
@@ -25,6 +26,8 @@ export const exportBackup = async ({ entries, config, mysugrCutoff }) => {
     entries,
     config,
     mysugrCutoff: mysugrCutoff || null,
+    carbData: carbData || null,
+    labRecords: labRecords || [],
   });
 
   const file = new File(Paths.cache, buildBackupFileName());

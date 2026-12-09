@@ -10,6 +10,7 @@ export const DEFAULT_CONFIG = {
   missingSlotDaysThreshold: '10',
   sixReportsReminderDays: '15',
   slotTimeWindows: DEFAULT_SLOT_TIME_WINDOWS,
+  carbRatio: '',
 };
 
 Notifications.setNotificationHandler({

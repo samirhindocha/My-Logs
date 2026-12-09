@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { StyleSheet, Text, View, Modal, TextInput, TouchableOpacity, Alert } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { parseDDMMYYYY, formatDDMMYYYY } from '../utils/storage';
 
 export default function ExportModal({ visible, lastDoctorAppointment, onClose, onExportPDF, onExportDOCX }) {
@@ -42,8 +43,8 @@ export default function ExportModal({ visible, lastDoctorAppointment, onClose, o
         <View style={styles.modalCard}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Export Logs</Text>
-            <TouchableOpacity onPress={onClose}>
-              <Text style={styles.modalClose}>✕</Text>
+            <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="Close">
+              <Feather name="x" size={18} color="#101828" />
             </TouchableOpacity>
           </View>
 
@@ -96,9 +97,10 @@ export default function ExportModal({ visible, lastDoctorAppointment, onClose, o
 }
 
 const styles = StyleSheet.create({
+  closeBtn: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#F4F6F5', alignItems: 'center', justifyContent: 'center' },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20,32,28,0.6)',
+    backgroundColor: 'rgba(16,24,40,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
@@ -106,7 +108,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxWidth: 340,
-    backgroundColor: '#FBF9F4',
+    backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 20,
   },
@@ -119,29 +121,29 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#14201C',
+    color: '#101828',
   },
   modalClose: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#8B9A94',
+    color: '#5B6472',
   },
   modalSub: {
     fontSize: 12,
-    color: '#6B7A75',
+    color: '#5B6472',
     marginBottom: 16,
   },
   fieldLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#8B9A94',
+    color: '#5B6472',
     textTransform: 'uppercase',
     marginBottom: 4,
   },
   modalInput: {
     backgroundColor: '#fff',
     borderWidth: 1,
-    borderColor: 'rgba(20,32,28,0.15)',
+    borderColor: '#E3E7E5',
     borderRadius: 12,
     padding: 10,
     fontSize: 14,
@@ -161,13 +163,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pdfBtn: {
-    backgroundColor: '#0D6E5E',
+    backgroundColor: '#0B7A66',
   },
   docxBtn: {
-    backgroundColor: '#2563EB',
+    backgroundColor: '#101828',
   },
   exportBtnText: {
-    color: '#EAF6F2',
+    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 13.5,
   },

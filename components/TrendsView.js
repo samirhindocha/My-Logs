@@ -5,10 +5,13 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  Modal,
 } from 'react-native';
-import { SLOTS } from '../constants/theme';
+import { Feather } from '@expo/vector-icons';
+import { SLOTS, COLORS } from '../constants/theme';
 import { getReadingStatus } from '../utils/storage';
+import BottomNav from './BottomNav';
+import OptionSheet from './OptionSheet';
+import LabsCard from './LabsCard';
 
 const PERIOD_OPTIONS = [
   { label: 'Last 5 days', days: 5 },
@@ -22,13 +25,24 @@ const PERIOD_OPTIONS = [
 const Y_AXIS_LEVELS = [250, 200, 140, 100, 70];
 const Y_AXIS_WIDTH = 30;
 
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Date -> "9 Nov"
+const formatShortDate = (d) => `${d.getDate()} ${MONTH_SHORT[d.getMonth()]}`;
+
 const formatAxisDate = (dateStr) => {
   const parts = (dateStr || '').split('-');
   if (parts.length < 3) return dateStr || '';
   return `${parts[2]}/${parts[1]}`;
 };
 
-export default function TrendsView({ entries = [], onGoLog, onGoEntry }) {
+export default function TrendsView({
+  entries = [],
+  labRecords = [],
+  onAddLabRecord,
+  onDeleteLabRecord,
+  onNavigate,
+  onGoEntry,
+}) {
   const [selectedPeriod, setSelectedPeriod] = useState(PERIOD_OPTIONS[0]); // Default: Last 5 days
   const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
   const [plotWidth, setPlotWidth] = useState(0);
@@ -136,32 +150,38 @@ export default function TrendsView({ entries = [], onGoLog, onGoEntry }) {
     return { x: getX(dateStr), text: formatAxisDate(dateStr) };
   });
 
+  // Share of all numeric readings in the period that sit in the 70–140 target.
+  const periodValues = periodEntries
+    .filter((e) => e.reading !== '' && e.reading != null && !isNaN(e.reading))
+    .map((e) => Number(e.reading));
+  const inRangePct = periodValues.length
+    ? Math.round((periodValues.filter((v) => v >= 70 && v <= 140).length / periodValues.length) * 100)
+    : null;
+  const rangeSubtitle = `${formatShortDate(cutoffDate)} – ${formatShortDate(now)}`;
+
   return (
     <View style={styles.flexOne}>
-      {/* Top Header */}
+      {/* Header */}
       <View style={styles.header}>
         <View>
-          <Text style={styles.headerSubtitle}>TRENDS</Text>
-          <TouchableOpacity
-            style={styles.periodSelectorRow}
-            onPress={() => setPeriodPickerOpen(true)}
-          >
-            <Text style={styles.headerTitle}>{selectedPeriod.label}</Text>
-            <Text style={styles.periodChevron}>▾</Text>
-          </TouchableOpacity>
+          <Text style={styles.headerDate}>{rangeSubtitle}</Text>
+          <Text style={styles.headerTitle}>Trends</Text>
         </View>
+        <TouchableOpacity style={styles.periodBtn} onPress={() => setPeriodPickerOpen(true)}>
+          <Text style={styles.periodBtnText}>{selectedPeriod.label.replace('Last ', '')}</Text>
+          <Feather name="chevron-down" size={15} color={COLORS.ink} />
+        </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* All Readings Trend Chart Card */}
+        {/* All readings chart */}
         <View style={styles.card}>
           <View style={styles.chartHeader}>
             <Text style={styles.cardTitle}>All readings</Text>
-            <Text style={styles.unitText}>mg/dL</Text>
+            <Text style={styles.unitText}>mg/dL · target 70–140</Text>
           </View>
 
           <View style={styles.chartRow}>
-            {/* Y Axis Value Labels */}
             <View style={[styles.yAxisLabels, { height: chartHeight }]}>
               {Y_AXIS_LEVELS.map((level) => (
                 <Text key={level} style={[styles.axisLabelY, { top: getY(level) - 7 }]}>
@@ -177,12 +197,10 @@ export default function TrendsView({ entries = [], onGoLog, onGoEntry }) {
               {/* Target Range Band (70 - 140 mg/dL) */}
               <View style={[styles.rangeBand, { top: bandTop, height: bandHeight }]} />
 
-              {/* Reference Grid Lines */}
               {Y_AXIS_LEVELS.map((level) => (
                 <View key={level} style={[styles.gridLine, { top: getY(level) }]} />
               ))}
 
-              {/* Trend Line connecting consecutive readings */}
               {lineSegments.map((seg, i) => (
                 <View
                   key={i}
@@ -198,23 +216,11 @@ export default function TrendsView({ entries = [], onGoLog, onGoEntry }) {
                 />
               ))}
 
-              {/* Plotted Dots for all readings */}
               {chartPoints.map((pt, i) => {
                 const dotStatus = getReadingStatus(pt.reading);
                 return (
-                  <View
-                    key={i}
-                    style={[
-                      styles.dotContainer,
-                      { left: pt.x - 6, top: pt.y - 6 },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.chartDot,
-                        { borderColor: dotStatus.color },
-                      ]}
-                    />
+                  <View key={i} style={[styles.dotContainer, { left: pt.x - 6, top: pt.y - 6 }]}>
+                    <View style={[styles.chartDot, { backgroundColor: dotStatus.color }]} />
                   </View>
                 );
               })}
@@ -227,469 +233,170 @@ export default function TrendsView({ entries = [], onGoLog, onGoEntry }) {
             </View>
           </View>
 
-          {/* X Axis Date Labels */}
           {xAxisLabels.length > 0 && (
             <View style={[styles.xAxisRow, { marginLeft: Y_AXIS_WIDTH + 6 }]}>
               {xAxisLabels.map((lbl, i) => (
-                <Text
-                  key={i}
-                  style={[styles.axisLabelX, { left: lbl.x - 20 }]}
-                >
+                <Text key={i} style={[styles.axisLabelX, { left: lbl.x - 20 }]}>
                   {lbl.text}
                 </Text>
               ))}
             </View>
           )}
-        </View>
 
-        {/* Estimated HbA1c */}
-        <View style={styles.card}>
-          <View style={styles.chartHeader}>
-            <Text style={styles.cardTitle}>Estimated HbA1c</Text>
-            <Text style={styles.unitText}>%</Text>
-          </View>
-          {estimatedA1c ? (
-            <>
-              <View style={styles.a1cRow}>
-                <Text style={styles.a1cValue}>{estimatedA1c}%</Text>
-                <Text style={styles.a1cAvgSub}>Avg {Math.round(avgGlucose)} mg/dL</Text>
+          <View style={styles.legendRow}>
+            {[
+              { label: 'Low', color: COLORS.low },
+              { label: 'In range', color: COLORS.accent },
+              { label: 'High', color: COLORS.high },
+            ].map((l) => (
+              <View key={l.label} style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: l.color }]} />
+                <Text style={styles.legendText}>{l.label}</Text>
               </View>
-              <Text style={styles.a1cCaption}>
-                Estimated from this period's average glucose using the ADAG formula (eA1C = (avg + 46.7) ÷ 28.7). Not a lab result — view "Last 3 months" for a more clinically meaningful estimate.
-              </Text>
-            </>
-          ) : (
-            <Text style={styles.noDataText}>No readings logged in this period</Text>
-          )}
+            ))}
+          </View>
         </View>
 
-        {/* Average by Time Slot */}
+        {/* Summary tiles */}
+        <View style={styles.tileRow}>
+          <View style={[styles.tile, styles.tileHero]}>
+            <Text style={[styles.tileLabel, styles.tileLabelHero]}>Est. HbA1c</Text>
+            <Text style={[styles.tileValue, styles.tileValueHero]}>{estimatedA1c ? `${estimatedA1c}%` : '—'}</Text>
+          </View>
+          <View style={styles.tile}>
+            <Text style={styles.tileLabel}>In range</Text>
+            <Text style={[styles.tileValue, { color: COLORS.accent }]}>{inRangePct !== null ? `${inRangePct}%` : '—'}</Text>
+          </View>
+          <View style={styles.tile}>
+            <Text style={styles.tileLabel}>Avg glucose</Text>
+            <Text style={styles.tileValue}>{avgGlucose !== null ? Math.round(avgGlucose) : '—'}</Text>
+          </View>
+        </View>
+        <Text style={styles.a1cCaption}>
+          HbA1c is estimated from this period's average glucose (ADAG: (avg + 46.7) ÷ 28.7). It is not a lab result — use "3 months" for a more meaningful estimate.
+        </Text>
+
+        {/* Lab HbA1c and weight (not tied to the selected period) */}
+        <LabsCard records={labRecords} entries={entries} onAdd={onAddLabRecord} onDelete={onDeleteLabRecord} />
+
+        {/* Average by time slot */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Average by time slot</Text>
           <View style={styles.slotsAvgList}>
             {slotAverages.map((slot) => {
               const status = getReadingStatus(slot.avg);
               const barPercent = slot.avg ? Math.min(100, Math.max(8, (slot.avg / 280) * 100)) : 0;
-
               return (
                 <View key={slot.name} style={styles.slotRow}>
-                  <View style={styles.slotLabelRow}>
-                    <View style={styles.slotNameRow}>
-                      <Text style={styles.slotNameText}>{slot.name}</Text>
-                      <Text style={styles.slotCountText}>({slot.count})</Text>
-                    </View>
-                    <Text style={styles.slotAvgValue}>{slot.avg || '—'}</Text>
+                  <View style={styles.slotNameCol}>
+                    <Text style={styles.slotNameText} numberOfLines={1}>{slot.name}</Text>
+                    <Text style={styles.slotCountText}>{slot.count} reading{slot.count === 1 ? '' : 's'}</Text>
                   </View>
                   <View style={styles.barBackground}>
                     {slot.avg ? (
-                      <View
-                        style={[
-                          styles.barFill,
-                          { width: `${barPercent}%`, backgroundColor: status.color },
-                        ]}
-                      />
+                      <View style={[styles.barFill, { width: `${barPercent}%`, backgroundColor: status.color }]} />
                     ) : null}
                   </View>
+                  <Text style={[styles.slotAvgValue, slot.avg && { color: status.color }]}>{slot.avg || '—'}</Text>
                 </View>
               );
             })}
           </View>
         </View>
 
-        {/* Insulin Split */}
-        <View style={styles.insulinSplitCard}>
-          <Text style={styles.insulinSplitTitle}>INSULIN SPLIT</Text>
+        {/* Insulin split */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Insulin split</Text>
           <View style={styles.insulinSplitRow}>
-            <View>
-              <Text style={styles.insulinVal}>{avgMorning}u</Text>
+            <View style={styles.insulinCol}>
+              <Text style={styles.insulinVal}>
+                {avgMorning}
+                <Text style={styles.insulinUnit}> u</Text>
+              </Text>
               <Text style={styles.insulinSub}>Morning avg</Text>
             </View>
             <View style={styles.insulinDivider} />
-            <View>
-              <Text style={styles.insulinVal}>{avgEvening}u</Text>
+            <View style={styles.insulinCol}>
+              <Text style={styles.insulinVal}>
+                {avgEvening}
+                <Text style={styles.insulinUnit}> u</Text>
+              </Text>
               <Text style={styles.insulinSub}>Evening avg</Text>
             </View>
           </View>
         </View>
       </ScrollView>
 
-      {/* Period Selection Modal */}
-      <Modal visible={periodPickerOpen} transparent animationType="fade">
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setPeriodPickerOpen(false)}
-        >
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Select Period</Text>
-            {PERIOD_OPTIONS.map((opt) => (
-              <TouchableOpacity
-                key={opt.days}
-                style={[
-                  styles.periodOption,
-                  selectedPeriod.days === opt.days && styles.periodOptionActive,
-                ]}
-                onPress={() => {
-                  setSelectedPeriod(opt);
-                  setPeriodPickerOpen(false);
-                }}
-              >
-                <Text
-                  style={[
-                    styles.periodOptionText,
-                    selectedPeriod.days === opt.days && styles.periodOptionTextActive,
-                  ]}
-                >
-                  {opt.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      <OptionSheet
+        visible={periodPickerOpen}
+        title="Select period"
+        options={PERIOD_OPTIONS.map((p) => ({ key: p.days, label: p.label }))}
+        selected={selectedPeriod.days}
+        onSelect={(opt) => {
+          setSelectedPeriod(PERIOD_OPTIONS.find((p) => p.days === opt.key));
+          setPeriodPickerOpen(false);
+        }}
+        onClose={() => setPeriodPickerOpen(false)}
+      />
 
-      {/* Floating Bottom Nav */}
-      <View style={styles.bottomNavContainer}>
-        <View style={styles.bottomNav}>
-          <TouchableOpacity style={styles.tabBtn} onPress={onGoLog}>
-            <Text style={styles.tabText}>Logbook</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.tabBtn, styles.tabBtnActive]}>
-            <Text style={[styles.tabText, styles.tabTextActive]}>Trends</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.addBtn} onPress={onGoEntry}>
-            <Text style={styles.addBtnText}>+</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      <BottomNav active="trends" onNavigate={onNavigate} onAdd={onGoEntry} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  flexOne: { flex: 1, backgroundColor: '#FBF9F4' },
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 14,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-  },
-  headerSubtitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.4,
-    color: '#8B9A94',
-    textTransform: 'uppercase',
-  },
-  periodSelectorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
-  },
-  headerTitle: {
-    fontSize: 27,
-    fontWeight: '800',
-    color: '#14201C',
-    letterSpacing: -0.5,
-  },
-  periodChevron: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#8B9A94',
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 110,
-  },
-  card: {
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: 'rgba(20,32,28,0.09)',
-    borderRadius: 20,
-    padding: 16,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  chartHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  cardTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#14201C',
-  },
-  unitText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#8B9A94',
-  },
-  chartRow: {
-    flexDirection: 'row',
-    marginVertical: 6,
-  },
-  yAxisLabels: {
-    width: Y_AXIS_WIDTH,
-    position: 'relative',
-    marginRight: 6,
-  },
-  axisLabelY: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    fontSize: 9.5,
-    fontWeight: '600',
-    color: '#8B9A94',
-    textAlign: 'right',
-  },
-  chartArea: {
-    position: 'relative',
-    flex: 1,
-    overflow: 'hidden',
-  },
-  lineSegment: {
-    position: 'absolute',
-    height: 1.5,
-    backgroundColor: 'rgba(20,32,28,0.28)',
-  },
-  xAxisRow: {
-    position: 'relative',
-    height: 14,
-  },
-  axisLabelX: {
-    position: 'absolute',
-    width: 40,
-    top: 0,
-    fontSize: 9.5,
-    fontWeight: '600',
-    color: '#8B9A94',
-    textAlign: 'center',
-  },
-  rangeBand: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    backgroundColor: '#DCEDE8',
-    borderRadius: 6,
-  },
-  gridLine: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 1,
-    backgroundColor: 'rgba(20,32,28,0.06)',
-  },
-  dotContainer: {
-    position: 'absolute',
-    transform: [{ translateX: -6 }],
-  },
-  chartDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#FBF9F4',
-    borderWidth: 2.5,
-  },
-  noDataBox: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  noDataText: {
-    fontSize: 12,
-    color: '#8B9A94',
-    fontWeight: '600',
-  },
-  a1cRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-    marginTop: 4,
-  },
-  a1cValue: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: '#14201C',
-    letterSpacing: -0.5,
-  },
-  a1cAvgSub: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#8B9A94',
-  },
-  a1cCaption: {
-    fontSize: 10.5,
-    color: '#8B9A94',
-    marginTop: 8,
-    lineHeight: 15,
-  },
-  slotsAvgList: {
-    marginTop: 14,
-    gap: 12,
-  },
-  slotRow: {
-    gap: 5,
-  },
-  slotLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-  },
-  slotNameRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 6,
-  },
-  slotNameText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#3D4C47',
-  },
-  slotCountText: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#8B9A94',
-  },
-  slotAvgValue: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#14201C',
-  },
-  barBackground: {
-    height: 7,
-    backgroundColor: '#F0EDE5',
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  insulinSplitCard: {
-    backgroundColor: '#14201C',
-    borderRadius: 20,
-    padding: 16,
-  },
-  insulinSplitTitle: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: '#8FA8A0',
-    textTransform: 'uppercase',
-  },
-  insulinSplitRow: {
-    flexDirection: 'row',
-    gap: 28,
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  insulinVal: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#fff',
-  },
-  insulinSub: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#8FA8A0',
-    marginTop: 2,
-  },
-  insulinDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-  },
-  bottomNavContainer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 14,
-    paddingHorizontal: 18,
-  },
-  bottomNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#14201C',
-    borderRadius: 22,
-    padding: 8,
-    shadowColor: '#14201C',
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  tabBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabBtnActive: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
-  },
-  tabText: {
-    color: 'rgba(251,249,244,0.55)',
-    fontWeight: '700',
-    fontSize: 13.5,
-  },
-  tabTextActive: {
-    color: '#FBF9F4',
-  },
-  addBtn: {
-    width: 52,
-    height: 44,
-    borderRadius: 16,
-    backgroundColor: '#83E0CE',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addBtnText: {
-    fontSize: 25,
-    fontWeight: '600',
-    color: '#053C33',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 320,
-    backgroundColor: '#FBF9F4',
-    borderRadius: 20,
-    padding: 18,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#14201C',
-    marginBottom: 12,
-  },
-  periodOption: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    marginBottom: 6,
-  },
-  periodOptionActive: {
-    backgroundColor: '#0D6E5E',
-  },
-  periodOptionText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#14201C',
-  },
-  periodOptionTextActive: {
-    color: '#EAF6F2',
-  },
+  flexOne: { flex: 1, backgroundColor: COLORS.bg },
+  header: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerDate: { fontSize: 13, fontWeight: '500', color: COLORS.muted },
+  headerTitle: { fontSize: 28, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.6, marginTop: 2 },
+  periodBtn: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 14, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+  periodBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.ink },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 100 },
+
+  card: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 22, padding: 16, marginBottom: 12, overflow: 'hidden' },
+  chartHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
+  unitText: { fontSize: 12, fontWeight: '600', color: COLORS.muted },
+  chartRow: { flexDirection: 'row', marginVertical: 6 },
+  yAxisLabels: { width: Y_AXIS_WIDTH, position: 'relative', marginRight: 6 },
+  axisLabelY: { position: 'absolute', left: 0, right: 0, fontSize: 10, fontWeight: '600', color: COLORS.muted, textAlign: 'right' },
+  chartArea: { position: 'relative', flex: 1, overflow: 'hidden' },
+  lineSegment: { position: 'absolute', height: 1.5, backgroundColor: 'rgba(16,24,40,0.35)' },
+  xAxisRow: { position: 'relative', height: 14 },
+  axisLabelX: { position: 'absolute', width: 40, top: 0, fontSize: 10, fontWeight: '600', color: COLORS.muted, textAlign: 'center' },
+  rangeBand: { position: 'absolute', left: 0, right: 0, backgroundColor: COLORS.accentSoft, borderRadius: 6 },
+  gridLine: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: 'rgba(16,24,40,0.06)' },
+  dotContainer: { position: 'absolute', width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
+  chartDot: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, borderColor: COLORS.surface },
+  noDataBox: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  noDataText: { fontSize: 12.5, color: COLORS.muted, fontWeight: '600' },
+  legendRow: { flexDirection: 'row', gap: 14, marginTop: 10 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontSize: 11.5, fontWeight: '600', color: COLORS.muted },
+
+  tileRow: { flexDirection: 'row', gap: 8 },
+  tile: { flex: 1, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, padding: 12 },
+  tileHero: { backgroundColor: COLORS.hero, borderColor: COLORS.hero },
+  tileLabel: { fontSize: 11.5, fontWeight: '600', color: COLORS.muted },
+  tileLabelHero: { color: COLORS.heroMuted },
+  tileValue: { fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: COLORS.ink, marginTop: 2 },
+  tileValueHero: { color: COLORS.onAccent },
+  a1cCaption: { fontSize: 11, color: COLORS.muted, lineHeight: 15, marginTop: 8, marginBottom: 12, paddingHorizontal: 2 },
+
+  slotsAvgList: { marginTop: 12, gap: 12 },
+  slotRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  slotNameCol: { width: 112 },
+  slotNameText: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
+  slotCountText: { fontSize: 10.5, fontWeight: '500', color: COLORS.muted, marginTop: 1 },
+  barBackground: { flex: 1, height: 10, backgroundColor: COLORS.track, borderRadius: 5, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 5 },
+  slotAvgValue: { width: 36, textAlign: 'right', fontSize: 13.5, fontWeight: '800', color: COLORS.muted },
+
+  insulinSplitRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },
+  insulinCol: { flex: 1 },
+  insulinVal: { fontSize: 24, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.5 },
+  insulinUnit: { fontSize: 13, fontWeight: '600', color: COLORS.muted },
+  insulinSub: { fontSize: 12, fontWeight: '600', color: COLORS.muted, marginTop: 2 },
+  insulinDivider: { width: 1, height: 36, backgroundColor: COLORS.border, marginHorizontal: 16 },
 });

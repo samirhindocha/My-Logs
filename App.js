@@ -1,20 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { StyleSheet, SafeAreaView, StatusBar, Platform, View, ActivityIndicator, BackHandler, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as DocumentPicker from 'expo-document-picker';
-import { File } from 'expo-file-system';
 import LogbookView from './components/LogbookView';
 import TrendsView from './components/TrendsView';
 import NewEntryView from './components/NewEntryView';
 import ExportModal from './components/ExportModal';
-import ConfigModal from './components/ConfigModal';
+import SettingsView from './components/SettingsView';
+import CarbCounterView, { guessMealSlot } from './components/CarbCounterView';
 import ImportModal, { IMPORT_SOURCES } from './components/ImportModal';
 import { getStoredEntries, saveStoredEntries } from './utils/storage';
 import { exportLogsToPDF, exportLogsToDOCX } from './utils/exportReport';
 import { parseMySugrCsv } from './utils/mySugrImport';
 import { parseFreeStyleCsv } from './utils/freeStyleImport';
 import { exportBackup, pickAndReadBackup } from './utils/backup';
-import { MYSUGR_IMPORT_CUTOFF_KEY } from './constants/theme';
+import { exportCarbData, restoreCarbData } from './utils/carbs';
+import { loadLabRecords, saveLabRecords } from './utils/labs';
+import { MYSUGR_IMPORT_CUTOFF_KEY, LAST_IMPORT_KEY } from './constants/theme';
 import {
   CONFIG_STORAGE_KEY,
   DEFAULT_CONFIG,
@@ -30,9 +31,26 @@ export default function App() {
   const [entries, setEntries] = useState([]);
   const [config, setConfig] = useState(DEFAULT_CONFIG);
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  // Bumped after a backup restore so the Settings page re-reads the restored config.
+  const [settingsKey, setSettingsKey] = useState(0);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
+  // { source, ids, at } for the most recent CSV import, so it can be undone.
+  const [lastImport, setLastImport] = useState(null);
+  // Latest entries for callbacks that outlive a render (e.g. an Alert's Undo button).
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  // The Carbs page's plate lives here so it survives switching pages.
+  const [carbPlate, setCarbPlate] = useState([]);
+  // Lab HbA1c results and weight measurements (see utils/labs.js).
+  const [labRecords, setLabRecords] = useState([]);
+  const [carbSlot, setCarbSlot] = useState(() => guessMealSlot());
+  // Pre-fill for a new reading ({ slot, carbs, meal }), set by "Log with reading".
+  const [entryDraft, setEntryDraft] = useState(null);
+  // True while the reading form holds the Carbs page's plate: saving it empties the plate.
+  const plateSentRef = useRef(false);
+  // Page to go back to when the reading form is closed.
+  const entryReturnViewRef = useRef('log');
   const logScrollOffsetRef = useRef(0);
   const logScrollTargetIdRef = useRef(null);
 
@@ -55,6 +73,12 @@ export default function App() {
         const savedCfg = await AsyncStorage.getItem(CONFIG_STORAGE_KEY);
         const parsedCfg = savedCfg ? JSON.parse(savedCfg) : DEFAULT_CONFIG;
         if (isMounted) setConfig(parsedCfg);
+
+        const loadedLabs = await loadLabRecords();
+        if (isMounted) setLabRecords(loadedLabs);
+
+        const savedLastImport = await AsyncStorage.getItem(LAST_IMPORT_KEY);
+        if (isMounted && savedLastImport) setLastImport(JSON.parse(savedLastImport));
       } catch (err) {
         console.warn('Bootstrap warning:', err);
       } finally {
@@ -83,15 +107,15 @@ export default function App() {
         setIsExportOpen(false);
         return true;
       }
-      if (isConfigOpen) {
-        setIsConfigOpen(false);
-        return true;
-      }
       if (isImportOpen) {
         setIsImportOpen(false);
         return true;
       }
-      if (view === 'entry' || view === 'trends') {
+      if (view === 'entry') {
+        closeEntry();
+        return true;
+      }
+      if (view === 'trends' || view === 'settings' || view === 'carbs') {
         setView('log');
         return true;
       }
@@ -100,7 +124,56 @@ export default function App() {
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => subscription.remove();
-  }, [view, isExportOpen, isConfigOpen, isImportOpen]);
+  }, [view, isExportOpen, isImportOpen]);
+
+  // Opens the reading form. `entry` edits an existing reading; `draft` pre-fills a new one.
+  const openEntry = ({ entry = null, draft = null, fromPlate = false } = {}) => {
+    entryReturnViewRef.current = view === 'entry' ? 'log' : view;
+    plateSentRef.current = fromPlate;
+    setEditingEntry(entry);
+    setEntryDraft(draft);
+    setView('entry');
+  };
+
+  const closeEntry = () => {
+    plateSentRef.current = false;
+    setEditingEntry(null);
+    setEntryDraft(null);
+    setView(entryReturnViewRef.current || 'log');
+  };
+
+  // "Log N g with reading" on the Carbs page: adds the plate to today's
+  // reading for the chosen slot if there is one, otherwise starts a new one.
+  const handleLogCarbsWithReading = (total) => {
+    const today = new Date().toISOString().split('T')[0];
+    const existing = entries.find((e) => e.date === today && e.slot === carbSlot);
+    if (existing) {
+      openEntry({ entry: { ...existing, carbs: total, meal: carbPlate }, fromPlate: true });
+    } else {
+      openEntry({ draft: { slot: carbSlot, carbs: total, meal: carbPlate }, fromPlate: true });
+    }
+  };
+
+  const handleAddLabRecord = async (record) => {
+    try {
+      const updated = [record, ...labRecords];
+      setLabRecords(updated);
+      await saveLabRecords(updated);
+    } catch (err) {
+      console.warn('Lab record save error:', err);
+      Alert.alert('Save Failed', 'Could not save this record.');
+    }
+  };
+
+  const handleDeleteLabRecord = async (id) => {
+    try {
+      const updated = labRecords.filter((r) => r.id !== id);
+      setLabRecords(updated);
+      await saveLabRecords(updated);
+    } catch (err) {
+      console.warn('Lab record delete error:', err);
+    }
+  };
 
   const handleSaveConfig = async (newConfig) => {
     try {
@@ -123,7 +196,13 @@ export default function App() {
       }
       setEntries(updated);
       await saveStoredEntries(updated);
+      if (plateSentRef.current) {
+        setCarbPlate([]);
+        setCarbSlot(guessMealSlot());
+      }
+      plateSentRef.current = false;
       setEditingEntry(null);
+      setEntryDraft(null);
       setView('log');
     } catch (err) {
       console.warn('Entry save error:', err);
@@ -160,76 +239,117 @@ export default function App() {
     if (success) setIsExportOpen(false);
   };
 
-  // Imports readings from a mySugr ("AccuCheck") or FreeStyle ("FreeStyle") CSV export,
-  // keeping only those whose log-book date falls in `range` ({ start, end } ISO
-  // dates, either may be null). Readings already in the log are skipped.
-  const handleImportReadings = async (source, range) => {
-    const sourceInfo = IMPORT_SOURCES[source];
-    try {
-      const picked = await DocumentPicker.getDocumentAsync({ type: '*/*' });
-      if (picked.canceled || !picked.assets || !picked.assets.length) return;
+  // Parses a picked mySugr ("AccuCheck") or FreeStyle CSV for the import
+  // sheet's preview, keeping only readings whose log-book date falls in
+  // `range` ({ start, end } ISO dates, either may be null) and that aren't
+  // already in the log. Nothing is saved here — see commitImport.
+  const analyzeImport = (source, range, csvText) => {
+    const parse = source === 'freestyle' ? parseFreeStyleCsv : parseMySugrCsv;
+    const { entries: parsed, skipped, outOfRange } = parse(csvText, config.slotTimeWindows, range);
 
-      const csvText = await new File(picked.assets[0].uri).text();
-      const parse = source === 'freestyle' ? parseFreeStyleCsv : parseMySugrCsv;
-      const { entries: parsed, skipped, outOfRange } = parse(csvText, config.slotTimeWindows, range);
-
-      if (!parsed.length) {
-        Alert.alert(
-          'Nothing Imported',
-          outOfRange
-            ? `No readings found in the selected date range (${outOfRange} outside it).`
-            : `Could not find any readings in that file. Make sure it's a ${sourceInfo.short} CSV export.`
-        );
+    const existingKeys = new Set(entries.map((e) => `${e.date}|${e.time}|${e.reading}`));
+    const fresh = [];
+    let duplicates = 0;
+    parsed.forEach((entry) => {
+      const key = `${entry.date}|${entry.time}|${entry.reading}`;
+      if (existingKeys.has(key)) {
+        duplicates++;
         return;
       }
+      existingKeys.add(key);
+      fresh.push(entry);
+    });
 
-      const existingKeys = new Set(entries.map((e) => `${e.date}|${e.time}|${e.reading}`));
+    return { entries: fresh, duplicates, outOfRange, skipped };
+  };
+
+  // Removes the readings a given import added (any the user has since deleted
+  // are simply gone already) and forgets that import.
+  const removeImported = async (record) => {
+    try {
+      const idSet = new Set(record.ids);
+      const current = entriesRef.current;
+      const remaining = current.filter((e) => !idSet.has(e.id));
+      const removed = current.length - remaining.length;
+
+      setEntries(remaining);
+      await saveStoredEntries(remaining);
+      setLastImport(null);
+      await AsyncStorage.removeItem(LAST_IMPORT_KEY);
+
+      Alert.alert('Import Undone', `Removed ${removed} imported reading${removed === 1 ? '' : 's'}.`);
+    } catch (err) {
+      console.warn('Undo import error:', err);
+      Alert.alert('Undo Failed', 'Could not undo the last import.');
+    }
+  };
+
+  // Saves the readings from a previewed import (analyzeImport's result) and
+  // remembers them as the last import so they can be undone.
+  const commitImport = async (source, result) => {
+    const sourceInfo = IMPORT_SOURCES[source];
+    try {
       const now = Date.now();
-      const newEntries = [];
-      let duplicates = 0;
+      const newEntries = result.entries.map((entry, index) => ({ ...entry, id: `${source}_${now}_${index}` }));
+      if (!newEntries.length) return;
 
-      parsed.forEach((entry, index) => {
-        const key = `${entry.date}|${entry.time}|${entry.reading}`;
-        if (existingKeys.has(key)) {
-          duplicates++;
-          return;
-        }
-        existingKeys.add(key);
-        newEntries.push({ ...entry, id: `${source}_${now}_${index}` });
-      });
+      const updated = [...newEntries, ...entries];
+      setEntries(updated);
+      await saveStoredEntries(updated);
 
-      if (newEntries.length > 0) {
-        const updated = [...newEntries, ...entries];
-        setEntries(updated);
-        await saveStoredEntries(updated);
-      }
+      const record = { source, ids: newEntries.map((e) => e.id), at: now };
+      setLastImport(record);
+      await AsyncStorage.setItem(LAST_IMPORT_KEY, JSON.stringify(record));
 
       setIsImportOpen(false);
       Alert.alert(
         'Import Complete',
         `Imported ${newEntries.length} new reading${newEntries.length === 1 ? '' : 's'} from ${sourceInfo.short}.` +
-          (duplicates ? `
-${duplicates} already in the log (skipped).` : '') +
-          (outOfRange ? `
-${outOfRange} outside the selected date range (skipped).` : '') +
-          (skipped ? `
-${skipped} row${skipped === 1 ? '' : 's'} could not be read.` : '') +
-          (newEntries.length
-            ? `
-
-Meal-time slots were guessed from time of day — review and adjust any that look wrong.`
-            : '')
+          (result.duplicates ? `\n${result.duplicates} already in the log (skipped).` : '') +
+          (result.outOfRange ? `\n${result.outOfRange} outside the selected date range (skipped).` : '') +
+          (result.skipped ? `\n${result.skipped} row${result.skipped === 1 ? '' : 's'} could not be read.` : '') +
+          '\n\nMeal-time slots were guessed from time of day — review and adjust any that look wrong.',
+        [
+          { text: 'Undo', style: 'destructive', onPress: () => removeImported(record) },
+          { text: 'OK' },
+        ]
       );
     } catch (err) {
       console.warn(`${source} import error:`, err);
-      Alert.alert('Import Failed', 'Could not read that file.');
+      Alert.alert('Import Failed', 'Could not save the imported readings.');
     }
+  };
+
+  // What the import sheet shows about the last import: only readings from it
+  // that are still in the log count.
+  const lastImportIds = lastImport ? new Set(lastImport.ids) : null;
+  const lastImportSummary = lastImport
+    ? {
+        source: lastImport.source,
+        at: lastImport.at,
+        count: entries.filter((e) => lastImportIds.has(e.id)).length,
+      }
+    : null;
+
+  const handleUndoLastImport = () => {
+    if (!lastImport || !lastImportSummary) return;
+    const { count } = lastImportSummary;
+    const sourceInfo = IMPORT_SOURCES[lastImport.source];
+    Alert.alert(
+      'Undo Last Import',
+      `Remove the ${count} reading${count === 1 ? '' : 's'} added by the last ${sourceInfo?.short || ''} import on ${new Date(lastImport.at).toLocaleString()}? Any edits you made to them will be lost too.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => removeImported(lastImport) },
+      ]
+    );
   };
 
   const handleExportBackup = async () => {
     try {
       const mysugrCutoff = await AsyncStorage.getItem(MYSUGR_IMPORT_CUTOFF_KEY);
-      await exportBackup({ entries, config, mysugrCutoff });
+      const carbData = await exportCarbData();
+      await exportBackup({ entries, config, mysugrCutoff, carbData, labRecords });
     } catch (err) {
       console.warn('Backup export error:', err);
       Alert.alert('Backup Error', 'Could not create the backup file.');
@@ -262,6 +382,21 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
                 if (payload.mysugrCutoff) {
                   await AsyncStorage.setItem(MYSUGR_IMPORT_CUTOFF_KEY, payload.mysugrCutoff);
                 }
+
+                if (payload.carbData) await restoreCarbData(payload.carbData);
+
+                // Backups made before lab records existed have none: keep the current ones then.
+                if (Array.isArray(payload.labRecords)) {
+                  setLabRecords(payload.labRecords);
+                  await saveLabRecords(payload.labRecords);
+                }
+
+                // Reload the Settings page (if open) from the restored config.
+                setSettingsKey((k) => k + 1);
+
+                // The restored log has its own history; the last import no longer applies.
+                setLastImport(null);
+                await AsyncStorage.removeItem(LAST_IMPORT_KEY);
 
                 Alert.alert('Restore Complete', 'Your data has been restored from the backup.');
               } catch (err) {
@@ -301,14 +436,14 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
   if (!isReady) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#0D6E5E" />
+        <ActivityIndicator size="large" color="#0B7A66" />
       </View>
     );
   }
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FBF9F4" />
+      <StatusBar barStyle="dark-content" backgroundColor="#F4F6F5" />
 
       {view === 'log' && (
         <LogbookView
@@ -317,17 +452,14 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
           scrollOffsetRef={logScrollOffsetRef}
           scrollTargetIdRef={logScrollTargetIdRef}
           onOpenExport={() => setIsExportOpen(true)}
-          onOpenConfig={() => setIsConfigOpen(true)}
-          onGoTrends={() => setView('trends')}
+          onNavigate={setView}
           onOpenEntry={() => {
             logScrollTargetIdRef.current = null;
-            setEditingEntry(null);
-            setView('entry');
+            openEntry();
           }}
           onEditEntry={(item) => {
             logScrollTargetIdRef.current = item.id;
-            setEditingEntry(item);
-            setView('entry');
+            openEntry({ entry: item });
           }}
           onDeleteEntry={handleDeleteEntry}
           onToggleHideEntry={handleToggleHideEntry}
@@ -337,12 +469,26 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
       {view === 'trends' && (
         <TrendsView
           entries={entries}
+          labRecords={labRecords}
+          onAddLabRecord={handleAddLabRecord}
+          onDeleteLabRecord={handleDeleteLabRecord}
           onExportPDF={handleTrendsExportPDF}
-          onGoLog={() => setView('log')}
-          onGoEntry={() => {
-            setEditingEntry(null);
-            setView('entry');
-          }}
+          onNavigate={setView}
+          onGoEntry={() => openEntry()}
+        />
+      )}
+
+      {view === 'carbs' && (
+        <CarbCounterView
+          mode="tab"
+          items={carbPlate}
+          onChangeItems={setCarbPlate}
+          slot={carbSlot}
+          onChangeSlot={setCarbSlot}
+          carbRatio={config.carbRatio}
+          onNavigate={setView}
+          onAdd={() => openEntry()}
+          onLogWithReading={handleLogCarbsWithReading}
         />
       )}
 
@@ -350,12 +496,25 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
         <NewEntryView
           existingEntries={entries}
           editingEntry={editingEntry}
+          draft={entryDraft}
+          carbRatio={config.carbRatio}
           onSave={handleSaveEntry}
-          onCancel={() => {
-            setEditingEntry(null);
-            setView('log');
-          }}
+          onCancel={closeEntry}
           onOpenImport={() => setIsImportOpen(true)}
+        />
+      )}
+
+      {view === 'settings' && (
+        <SettingsView
+          key={settingsKey}
+          config={config}
+          onNavigate={setView}
+          onAdd={() => openEntry()}
+          onSaveConfig={handleSaveConfig}
+          onSendTestNotification={handleSendTestNotification}
+          onCheckRemindersNow={handleCheckRemindersNow}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
         />
       )}
 
@@ -370,19 +529,12 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
       <ImportModal
         visible={isImportOpen}
         onClose={() => setIsImportOpen(false)}
-        onImport={handleImportReadings}
+        analyzeImport={analyzeImport}
+        onConfirmImport={commitImport}
+        lastImport={lastImportSummary && lastImportSummary.count > 0 ? lastImportSummary : null}
+        onUndoLastImport={handleUndoLastImport}
       />
 
-      <ConfigModal
-        visible={isConfigOpen}
-        config={config}
-        onClose={() => setIsConfigOpen(false)}
-        onSaveConfig={handleSaveConfig}
-        onSendTestNotification={handleSendTestNotification}
-        onCheckRemindersNow={handleCheckRemindersNow}
-        onExportBackup={handleExportBackup}
-        onImportBackup={handleImportBackup}
-      />
     </SafeAreaView>
   );
 }
@@ -390,12 +542,12 @@ Meal-time slots were guessed from time of day — review and adjust any that loo
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FBF9F4',
+    backgroundColor: '#F4F6F5',
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 0,
   },
   loadingContainer: {
     flex: 1,
-    backgroundColor: '#FBF9F4',
+    backgroundColor: '#F4F6F5',
     alignItems: 'center',
     justifyContent: 'center',
   },

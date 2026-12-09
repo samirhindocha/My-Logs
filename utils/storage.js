@@ -78,28 +78,28 @@ export const formatDateDisplay = (dateObj) => {
 // Automatic numerical + boolean flag threshold evaluation
 export const getReadingStatus = (value, isExtremeLow, isExtremeHigh) => {
   if (isExtremeLow) {
-    return { text: 'EXTREME LOW', color: '#881337', bg: '#FFE4E6' };
+    return { text: 'EXTREME LOW', color: '#1E3A8A', bg: '#D6E2FF' };
   }
   if (isExtremeHigh) {
-    return { text: 'EXTREME HIGH', color: '#7F1D1D', bg: '#FEE2E2' };
+    return { text: 'EXTREME HIGH', color: '#9A3412', bg: '#FBD9C4' };
   }
   if (!value || isNaN(value)) {
-    return { text: 'ENTER A VALUE', color: '#8B9A94', bg: '#F0EDE5' };
+    return { text: 'ENTER A VALUE', color: '#5B6472', bg: '#EEF1F0' };
   }
 
   const num = parseFloat(value);
   if (num < 50) {
-    return { text: 'EXTREME LOW', color: '#881337', bg: '#FFE4E6' };
+    return { text: 'EXTREME LOW', color: '#1E3A8A', bg: '#D6E2FF' };
   }
   if (num < 70) {
-    return { text: 'LOW', color: '#B4741C', bg: '#FBEBD3' };
+    return { text: 'LOW', color: '#1D4ED8', bg: '#E0E9FD' };
   }
   if (num > 250) {
-    return { text: 'EXTREME HIGH', color: '#7F1D1D', bg: '#FEE2E2' };
+    return { text: 'EXTREME HIGH', color: '#9A3412', bg: '#FBD9C4' };
   }
   if (num > 140) {
-    return { text: 'HIGH', color: '#B3402E', bg: '#FAE2DD' };
+    return { text: 'HIGH', color: '#C2410C', bg: '#FDEBDD' };
   }
 
-  return { text: 'IN RANGE', color: '#0D6E5E', bg: '#DCEDE8' };
+  return { text: 'IN RANGE', color: '#0B7A66', bg: '#DFF1EC' };
 };
