@@ -6,6 +6,10 @@ import { FOODS } from '../constants/foods';
 export const CUSTOM_FOODS_KEY = '@my_logs_custom_foods_v1';
 export const SAVED_MEALS_KEY = '@my_logs_saved_meals_v1';
 export const RECENT_FOODS_KEY = '@my_logs_recent_foods_v1';
+// The user's own carb values for foods, { [foodId]: carbs per 100 g }.
+export const CARB_OVERRIDES_KEY = '@my_logs_carb_overrides_v1';
+// Ids of foods the user starred; they're listed first in the food search.
+export const FAVOURITE_FOODS_KEY = '@my_logs_favourite_foods_v1';
 const MAX_RECENT = 15;
 
 export const round1 = (n) => Math.round(n * 10) / 10;
@@ -57,9 +61,30 @@ export const plateTotals = (items = []) => {
   return { carbs: round1(carbs), fiber: round1(fiber), sugar: round1(sugar), net: round1(Math.max(0, carbs - fiber)) };
 };
 
-// Finds a food by id in the built-in list or the user's own foods.
-export const findFood = (foodId, customFoods = []) =>
-  customFoods.find((x) => x.id === foodId) || FOODS.find((x) => x.id === foodId) || null;
+// Swaps in the carbs the user set for a food, keeping the original as
+// defaultCarbs so it can be shown and restored. Fiber and sugar stay as they
+// were; net carbs never go below 0 anyway.
+export const applyCarbOverride = (food, overrides = {}) => {
+  if (!food) return food;
+  const custom = overrides[food.id];
+  if (custom == null || custom === food.carbs) return food;
+  return { ...food, carbs: custom, carbsEdited: true, defaultCarbs: food.carbs };
+};
+
+export const applyCarbOverrides = (foods, overrides = {}) => foods.map((f) => applyCarbOverride(f, overrides));
+
+// Finds a food by id in the built-in list or the user's own foods, with the
+// user's carb value applied.
+export const findFood = (foodId, customFoods = [], overrides = {}) =>
+  applyCarbOverride(customFoods.find((x) => x.id === foodId) || FOODS.find((x) => x.id === foodId) || null, overrides);
+
+// Sets (or, with null, clears) the user's carbs per 100 g for one food.
+export const setCarbOverride = (overrides, foodId, per100g) => {
+  const next = { ...overrides };
+  if (per100g == null) delete next[foodId];
+  else next[foodId] = round1(per100g);
+  return next;
+};
 
 // Builds a custom food from the "Add your own food" form. With the serving's
 // weight known it is stored per 100 g like the built-in foods; without it the
@@ -97,11 +122,25 @@ export const loadCarbData = async () => ({
   customFoods: await readJson(CUSTOM_FOODS_KEY, []),
   savedMeals: await readJson(SAVED_MEALS_KEY, []),
   recentFoodIds: await readJson(RECENT_FOODS_KEY, []),
+  carbOverrides: await readJson(CARB_OVERRIDES_KEY, {}),
+  favouriteFoodIds: await readJson(FAVOURITE_FOODS_KEY, []),
 });
 
 export const saveCustomFoods = (list) => AsyncStorage.setItem(CUSTOM_FOODS_KEY, JSON.stringify(list));
 export const saveSavedMeals = (list) => AsyncStorage.setItem(SAVED_MEALS_KEY, JSON.stringify(list));
 export const saveRecentFoodIds = (list) => AsyncStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(list));
+export const saveCarbOverrides = (map) => AsyncStorage.setItem(CARB_OVERRIDES_KEY, JSON.stringify(map));
+export const saveFavouriteFoodIds = (list) => AsyncStorage.setItem(FAVOURITE_FOODS_KEY, JSON.stringify(list));
+
+export const toggleFavourite = (ids, foodId) =>
+  ids.includes(foodId) ? ids.filter((id) => id !== foodId) : [...ids, foodId];
+
+// Favourites first, otherwise keeping the list's own order.
+export const favouritesFirst = (foods, favouriteIds = []) => {
+  if (!favouriteIds.length) return foods;
+  const fav = new Set(favouriteIds);
+  return [...foods.filter((f) => fav.has(f.id)), ...foods.filter((f) => !fav.has(f.id))];
+};
 
 export const pushRecent = (recentIds, foodId) => [foodId, ...recentIds.filter((id) => id !== foodId)].slice(0, MAX_RECENT);
 
@@ -113,4 +152,6 @@ export const restoreCarbData = async (data) => {
   if (Array.isArray(data.customFoods)) await saveCustomFoods(data.customFoods);
   if (Array.isArray(data.savedMeals)) await saveSavedMeals(data.savedMeals);
   if (Array.isArray(data.recentFoodIds)) await saveRecentFoodIds(data.recentFoodIds);
+  if (data.carbOverrides && typeof data.carbOverrides === 'object') await saveCarbOverrides(data.carbOverrides);
+  if (Array.isArray(data.favouriteFoodIds)) await saveFavouriteFoodIds(data.favouriteFoodIds);
 };

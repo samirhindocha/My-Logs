@@ -11,13 +11,17 @@ const GRAMS = -1; // servingIdx meaning "type the weight in grams"
 // overlay inside its parent (not a Modal) so it can sit on top of the food
 // search Modal. `initial` ({ serving, grams, qty }) pre-fills it when editing a
 // plate item; onConfirm gets { serving, grams, qty } with grams per serving.
-export default function PortionSheet({ visible, food, initial, isEditing, onConfirm, onRemove, onClose }) {
+// onChangeCarbs(foodId, carbsPer100g | null), when given, lets the user set
+// their own carbs for the food (null restores the listed value).
+export default function PortionSheet({ visible, food, initial, isEditing, onConfirm, onRemove, onClose, onChangeCarbs }) {
   const servings = food?.servings?.length ? food.servings : [['serving', 100]];
   const allowGrams = !!food && !food.perServingOnly;
 
   const [servingIdx, setServingIdx] = useState(0);
   const [qty, setQty] = useState(1);
   const [gramsInput, setGramsInput] = useState('');
+  const [carbEditOpen, setCarbEditOpen] = useState(false);
+  const [carbInput, setCarbInput] = useState('');
 
   useEffect(() => {
     if (!visible || !food) return;
@@ -35,8 +39,11 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
       setQty(1);
       setGramsInput('');
     }
+    setCarbEditOpen(false);
+    // Keyed on the id: the food object is rebuilt when its carbs are edited,
+    // and that shouldn't reset the chosen portion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, food]);
+  }, [visible, food?.id]);
 
   // Android back closes the sheet before anything underneath.
   useEffect(() => {
@@ -67,6 +74,27 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
     else onConfirm({ serving: servings[servingIdx][0], grams: servings[servingIdx][1], qty });
   };
 
+  // Carbs are edited per the food's first serving (what the search list shows)
+  // and stored per 100 g like everything else.
+  const [baseLabel, baseGrams] = servings[0];
+  const baseServingCarbs = round1((food.carbs * baseGrams) / 100);
+  const baseText = food.perServingOnly ? baseLabel : `${baseLabel} (${baseGrams} g)`;
+  const openCarbEdit = () => {
+    setCarbInput(String(baseServingCarbs));
+    setCarbEditOpen(true);
+  };
+  const typedCarbs = parseFloat(carbInput);
+  const canSaveCarbs = carbInput.trim() !== '' && typedCarbs >= 0;
+  const saveCarbs = () => {
+    if (!canSaveCarbs) return;
+    onChangeCarbs(food.id, (typedCarbs * 100) / baseGrams);
+    setCarbEditOpen(false);
+  };
+  const resetCarbs = () => {
+    onChangeCarbs(food.id, null);
+    setCarbEditOpen(false);
+  };
+
   const sizeOptions = servings.map(([label, g], i) => ({ key: String(i), label, sub: food.perServingOnly ? '' : `${g} g`, idx: i }));
   if (allowGrams) sizeOptions.push({ key: 'g', label: 'Grams', sub: 'type weight', idx: GRAMS });
 
@@ -83,12 +111,62 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
                 {food.perServingOnly
                   ? `${food.carbs} g carbs per ${servings[0][0]}`
                   : `${food.carbs} g carbs per 100 g`}
+                {food.carbsEdited ? ' · your value' : ''}
               </Text>
+              {onChangeCarbs && !carbEditOpen && (
+                <TouchableOpacity style={styles.editCarbsLink} onPress={openCarbEdit} hitSlop={{ top: 8, bottom: 8 }}>
+                  <Feather name="edit-2" size={12} color={COLORS.accent} />
+                  <Text style={styles.editCarbsText}>Edit carbs</Text>
+                </TouchableOpacity>
+              )}
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="Close">
               <Feather name="x" size={19} color={COLORS.ink} />
             </TouchableOpacity>
           </View>
+
+          {carbEditOpen && (
+            <View style={styles.carbEditCard}>
+              <Text style={styles.carbEditLabel}>Carbs in 1 {baseText}</Text>
+              <View style={styles.carbEditRow}>
+                <TextInput
+                  style={styles.carbEditInput}
+                  value={carbInput}
+                  onChangeText={(v) => setCarbInput(v.replace(/[^0-9.]/g, ''))}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor={COLORS.placeholder}
+                  autoFocus
+                  selectTextOnFocus
+                  accessibilityLabel={`Carbs in grams per ${baseText}`}
+                />
+                <Text style={styles.gramsUnit}>g</Text>
+                <TouchableOpacity
+                  style={[styles.carbSaveBtn, !canSaveCarbs && styles.confirmBtnDisabled]}
+                  disabled={!canSaveCarbs}
+                  onPress={saveCarbs}
+                >
+                  <Text style={[styles.carbSaveText, !canSaveCarbs && styles.confirmTextDisabled]}>Save</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.carbEditHint}>
+                Used for this food from now on, in search and on the plate.
+                {food.carbsEdited
+                  ? ` Listed value: ${round1((food.defaultCarbs * baseGrams) / 100)} g.`
+                  : ''}
+              </Text>
+              <View style={styles.carbEditActions}>
+                {food.carbsEdited && (
+                  <TouchableOpacity onPress={resetCarbs} hitSlop={{ top: 8, bottom: 8 }}>
+                    <Text style={styles.carbResetText}>Reset to listed value</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={() => setCarbEditOpen(false)} hitSlop={{ top: 8, bottom: 8 }}>
+                  <Text style={styles.carbCancelText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
 
           <Text style={styles.label}>Size</Text>
           <View style={styles.sizeGrid}>
@@ -217,6 +295,18 @@ const styles = StyleSheet.create({
   titleCol: { flex: 1 },
   title: { fontSize: 21, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.3 },
   subtitle: { fontSize: 13, color: COLORS.muted, marginTop: 2 },
+  editCarbsLink: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', marginTop: 6 },
+  editCarbsText: { fontSize: 13, fontWeight: '700', color: COLORS.accent },
+  carbEditCard: { backgroundColor: COLORS.accentSoft, borderRadius: 16, padding: 12, marginTop: 14, gap: 8 },
+  carbEditLabel: { fontSize: 13, fontWeight: '700', color: COLORS.ink },
+  carbEditRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  carbEditInput: { flex: 1, height: 48, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.accent, backgroundColor: COLORS.surface, paddingHorizontal: 14, fontSize: 20, fontWeight: '800', color: COLORS.ink },
+  carbSaveBtn: { height: 48, paddingHorizontal: 18, borderRadius: 12, backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center' },
+  carbSaveText: { fontSize: 15, fontWeight: '700', color: COLORS.onAccent },
+  carbEditHint: { fontSize: 12, color: COLORS.muted, lineHeight: 16 },
+  carbEditActions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  carbResetText: { fontSize: 13, fontWeight: '700', color: COLORS.danger },
+  carbCancelText: { fontSize: 13, fontWeight: '700', color: COLORS.muted, marginLeft: 'auto' },
   closeBtn: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
 
   label: { fontSize: 13, fontWeight: '600', color: COLORS.muted, marginTop: 16, marginBottom: 8 },

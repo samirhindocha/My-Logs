@@ -43,7 +43,7 @@ export default function TrendsView({
   onNavigate,
   onGoEntry,
 }) {
-  const [selectedPeriod, setSelectedPeriod] = useState(PERIOD_OPTIONS[0]); // Default: Last 5 days
+  const [selectedPeriod, setSelectedPeriod] = useState(PERIOD_OPTIONS.find((p) => p.days === 90)); // Default: Last 3 months
   const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
   const [plotWidth, setPlotWidth] = useState(0);
 

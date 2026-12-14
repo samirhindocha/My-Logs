@@ -23,6 +23,10 @@ import {
   saveCustomFoods,
   saveSavedMeals,
   saveRecentFoodIds,
+  saveCarbOverrides,
+  saveFavouriteFoodIds,
+  toggleFavourite,
+  setCarbOverride,
   pushRecent,
 } from '../utils/carbs';
 import BottomNav, { BOTTOM_NAV_HEIGHT } from './BottomNav';
@@ -76,6 +80,8 @@ export default function CarbCounterView({
   const [customFoods, setCustomFoods] = useState([]);
   const [savedMeals, setSavedMeals] = useState([]);
   const [recentFoodIds, setRecentFoodIds] = useState([]);
+  const [carbOverrides, setCarbOverrides] = useState({});
+  const [favouriteFoodIds, setFavouriteFoodIds] = useState([]);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [editingKey, setEditingKey] = useState(null);
@@ -91,6 +97,8 @@ export default function CarbCounterView({
       setCustomFoods(data.customFoods);
       setSavedMeals(data.savedMeals);
       setRecentFoodIds(data.recentFoodIds);
+      setCarbOverrides(data.carbOverrides || {});
+      setFavouriteFoodIds(data.favouriteFoodIds || []);
     });
     return () => {
       alive = false;
@@ -148,7 +156,7 @@ export default function CarbCounterView({
 
   const editingItem = items.find((it) => it.key === editingKey) || null;
   const editingFood = editingItem
-    ? findFood(editingItem.foodId, customFoods) || {
+    ? findFood(editingItem.foodId, customFoods, carbOverrides) || {
         id: editingItem.foodId,
         name: editingItem.name,
         carbs: editingItem.carbs,
@@ -157,6 +165,21 @@ export default function CarbCounterView({
         servings: editingItem.serving === 'g' ? [['100 g', 100]] : [[editingItem.serving, editingItem.grams]],
       }
     : null;
+
+  // ---- the user's own carb values ----
+  // Saved per food (carbs per 100 g); null restores the listed value. Foods
+  // already on the plate keep the carbs they were added with.
+  const changeFoodCarbs = (foodId, per100g) => {
+    const next = setCarbOverride(carbOverrides, foodId, per100g);
+    setCarbOverrides(next);
+    saveCarbOverrides(next);
+  };
+
+  const toggleFavouriteFood = (foodId) => {
+    const next = toggleFavourite(favouriteFoodIds, foodId);
+    setFavouriteFoodIds(next);
+    saveFavouriteFoodIds(next);
+  };
 
   // ---- custom foods ----
   const createCustomFood = (food) => {
@@ -394,8 +417,12 @@ export default function CarbCounterView({
           removeItem(editingKey);
           setEditingKey(null);
         }}
+        onChangeCarbs={editingFood && findFood(editingFood.id, customFoods) ? changeFoodCarbs : undefined}
         onConfirm={(portion) => {
-          onChangeItems(items.map((it) => (it.key === editingKey ? { ...it, ...portion } : it)));
+          // Uses the food's current carbs, so an edit made in the sheet applies here too.
+          onChangeItems(
+            items.map((it) => (it.key === editingKey ? { ...it, ...portion, carbs: editingFood.carbs } : it))
+          );
           setEditingKey(null);
         }}
       />
@@ -405,6 +432,10 @@ export default function CarbCounterView({
         onClose={() => setSearchOpen(false)}
         customFoods={customFoods}
         recentFoodIds={recentFoodIds}
+        carbOverrides={carbOverrides}
+        onChangeFoodCarbs={changeFoodCarbs}
+        favouriteFoodIds={favouriteFoodIds}
+        onToggleFavourite={toggleFavouriteFood}
         plateCount={items.length}
         plateCarbs={totals.carbs}
         onAddFood={addFood}

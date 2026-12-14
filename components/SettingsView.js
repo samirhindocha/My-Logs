@@ -152,7 +152,7 @@ export default function SettingsView({
           </View>
         </View>
         <Text style={styles.helperText}>
-          Saved instantly. Each visit marks a line in the logbook to separate readings before and after a checkup. The appointment reminder (2.5 months) uses the most recent visit.
+          Saved instantly. Each visit marks a line in the logbook to separate readings before and after a checkup. The appointment reminder (90 days) uses the most recent visit.
         </Text>
 
         {/* Reminders */}

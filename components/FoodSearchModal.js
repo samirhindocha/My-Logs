@@ -12,14 +12,16 @@ import {
   BackHandler,
   KeyboardAvoidingView,
   Platform,
+  StatusBar,
 } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { Feather, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
 import { FOODS, FOOD_CATEGORIES } from '../constants/foods';
-import { round1, buildCustomFood } from '../utils/carbs';
+import { round1, buildCustomFood, applyCarbOverrides, favouritesFirst } from '../utils/carbs';
 import PortionSheet from './PortionSheet';
 
 const CHIPS = ['All', 'Recent', 'My foods', ...FOOD_CATEGORIES];
+const FAV_COLOR = '#E8A317'; // warm gold for a starred food
 
 const defaultServingCarbs = (food) => {
   const [, g] = food.servings[0];
@@ -39,6 +41,10 @@ export default function FoodSearchModal({
   onClose,
   customFoods = [],
   recentFoodIds = [],
+  carbOverrides = {},
+  onChangeFoodCarbs,
+  favouriteFoodIds = [],
+  onToggleFavourite,
   plateCount,
   plateCarbs,
   onAddFood,
@@ -47,7 +53,8 @@ export default function FoodSearchModal({
 }) {
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState('All');
-  const [portionFood, setPortionFood] = useState(null);
+  // Kept as an id so the sheet shows the food's latest carbs after an edit.
+  const [portionFoodId, setPortionFoodId] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
   const [justAdded, setJustAdded] = useState({});
 
@@ -60,25 +67,43 @@ export default function FoodSearchModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const allFoods = useMemo(() => [...customFoods, ...FOODS], [customFoods]);
+  const allFoods = useMemo(
+    () => applyCarbOverrides([...customFoods, ...FOODS], carbOverrides),
+    [customFoods, carbOverrides]
+  );
+  const portionFood = portionFoodId ? allFoods.find((f) => f.id === portionFoodId) || null : null;
+  const setPortionFood = (food) => setPortionFoodId(food ? food.id : null);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     let list;
     if (q) {
-      // A search looks through every food, whatever chip is selected.
-      list = allFoods.filter((food) => food.name.toLowerCase().includes(q));
+      // A search looks through every food, whatever chip is selected. It also
+      // matches the category ("fruit" lists every fruit), from 3 letters and at
+      // the start of a word so short queries don't pull in whole categories.
+      // Name matches come first.
+      const byName = allFoods.filter((food) => food.name.toLowerCase().includes(q));
+      const byCat =
+        q.length >= 3
+          ? allFoods.filter(
+              (food) =>
+                !byName.includes(food) &&
+                (food.cat || '').toLowerCase().split(/[^a-z]+/).some((word) => word.startsWith(q))
+            )
+          : [];
+      list = [...byName, ...byCat];
     } else if (chip === 'Recent') {
       list = recentFoodIds.map((id) => allFoods.find((food) => food.id === id)).filter(Boolean);
     } else if (chip === 'My foods') {
-      list = customFoods;
+      list = allFoods.filter((food) => food.custom);
     } else if (chip === 'All') {
       list = allFoods;
     } else {
       list = allFoods.filter((food) => food.cat === chip);
     }
-    return list;
-  }, [query, chip, allFoods, customFoods, recentFoodIds]);
+    // Starred foods always come first.
+    return favouritesFirst(list, favouriteFoodIds);
+  }, [query, chip, allFoods, recentFoodIds, favouriteFoodIds]);
 
   const quickAdd = (food) => {
     const [label, g] = food.servings[0];
@@ -181,8 +206,19 @@ export default function FoodSearchModal({
           }
           renderItem={({ item }) => {
             const added = justAdded[item.id];
+            const isFav = favouriteFoodIds.includes(item.id);
             return (
               <View style={styles.row}>
+                <TouchableOpacity
+                  style={styles.starBtn}
+                  onPress={() => onToggleFavourite && onToggleFavourite(item.id)}
+                  hitSlop={{ top: 10, bottom: 10, left: 6, right: 4 }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isFav }}
+                  accessibilityLabel={isFav ? `Remove ${item.name} from favourites` : `Add ${item.name} to favourites`}
+                >
+                  <Ionicons name={isFav ? 'star' : 'star-outline'} size={20} color={isFav ? FAV_COLOR : COLORS.placeholder} />
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.rowMain}
                   onPress={() => setPortionFood(item)}
@@ -193,6 +229,11 @@ export default function FoodSearchModal({
                     {item.custom && (
                       <View style={styles.mineBadge}>
                         <Text style={styles.mineBadgeText}>MINE</Text>
+                      </View>
+                    )}
+                    {item.carbsEdited && (
+                      <View style={styles.editedBadge}>
+                        <Text style={styles.editedBadgeText}>EDITED</Text>
                       </View>
                     )}
                   </View>
@@ -230,6 +271,7 @@ export default function FoodSearchModal({
         <PortionSheet
           visible={!!portionFood}
           food={portionFood}
+          onChangeCarbs={onChangeFoodCarbs}
           onClose={() => setPortionFood(null)}
           onConfirm={(portion) => {
             onAddFood(portionFood, portion);
@@ -345,7 +387,7 @@ function CustomFoodForm({ visible, initialName, onClose, onSave }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+  container: { flex: 1, backgroundColor: COLORS.bg, paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 0 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10 },
   iconBtn: { width: 44, height: 44, borderRadius: 14, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
   searchBox: { flex: 1, height: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderRadius: 14, backgroundColor: COLORS.surface, borderWidth: 1.5, borderColor: COLORS.accent },
@@ -364,12 +406,15 @@ const styles = StyleSheet.create({
   listHint: { fontSize: 12, color: COLORS.muted },
   emptyText: { textAlign: 'center', color: COLORS.muted, fontSize: 14, paddingVertical: 28, paddingHorizontal: 12 },
 
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, paddingVertical: 8, paddingLeft: 14, paddingRight: 8, marginBottom: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, paddingVertical: 8, paddingLeft: 6, paddingRight: 8, marginBottom: 8 },
+  starBtn: { width: 30, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -4 },
   rowMain: { flex: 1, minWidth: 0, paddingVertical: 4 },
   rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowName: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: COLORS.ink },
   mineBadge: { backgroundColor: COLORS.free, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   mineBadgeText: { fontSize: 9, fontWeight: '800', color: COLORS.onAccent, letterSpacing: 0.4 },
+  editedBadge: { backgroundColor: COLORS.accentSoft, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
+  editedBadgeText: { fontSize: 9, fontWeight: '800', color: COLORS.accent, letterSpacing: 0.4 },
   rowSub: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
   rowCarbs: { minWidth: 44, textAlign: 'right', fontSize: 15, fontWeight: '800', color: COLORS.ink },
   addBtn: { width: 44, height: 44, borderRadius: 12, backgroundColor: COLORS.accentSoft, alignItems: 'center', justifyContent: 'center' },

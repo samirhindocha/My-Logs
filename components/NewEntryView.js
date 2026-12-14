@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,6 +8,8 @@ import {
   TextInput,
   Modal,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
@@ -16,6 +18,9 @@ import { SLOTS, COLORS } from '../constants/theme';
 import { formatDateDisplay, getReadingStatus, parseDDMMYYYY, formatDDMMYYYY } from '../utils/storage';
 import { parseAccuChekDisplay } from '../utils/ocrParser';
 import CarbCounterView from './CarbCounterView';
+
+// Faint colour for the "––" shown in an empty number field.
+const PLACEHOLDER = '#C9D0D5';
 
 const CORE_SLOT_NAMES = SLOTS.filter((s) => s.name !== 'Custom').map((s) => s.name);
 
@@ -53,7 +58,7 @@ export default function NewEntryView({
   const [note, setNote] = useState(editingEntry ? editingEntry.note || '' : '');
 
   // Carbs eaten with this reading: a number in grams, plus the counted foods
-  // when they came from the carb counter (null when typed on the keypad).
+  // when they came from the carb counter (null when typed in).
   const startCarbs = editingEntry ? editingEntry.carbs : draft?.carbs;
   const [carbs, setCarbs] = useState(startCarbs != null ? String(startCarbs) : '');
   const [meal, setMeal] = useState((editingEntry ? editingEntry.meal : draft?.meal) || null);
@@ -135,44 +140,20 @@ export default function NewEntryView({
     }
   };
 
-  const handleKeyPress = (key) => {
-    let currentVal =
-      focusField === 'reading'
-        ? reading
-        : focusField === 'am'
-        ? amUnits
-        : focusField === 'pm'
-        ? pmUnits
-        : focusField === 'carbs'
-        ? carbs
-        : extraUnits;
-
-    let nextVal = currentVal;
-    if (key === 'del') {
-      nextVal = currentVal.slice(0, -1);
-    } else if (key === '00') {
-      if (currentVal.length > 0 && currentVal.length <= 3) nextVal = currentVal + '00';
-    } else {
-      const maxLen = focusField === 'reading' ? 4 : focusField === 'carbs' ? 3 : 2;
-      if (currentVal.length < maxLen) {
-        nextVal = currentVal === '0' ? key : currentVal + key;
-      }
+  // Number fields use the phone's own numeric keyboard. Keep only digits (and
+  // one decimal place for carbs, since counted meals can be e.g. 17.2 g), drop
+  // leading zeros and cap the length so values stay sensible.
+  const cleanNumber = (text, maxLen, allowDecimal = false) => {
+    let v = text.replace(allowDecimal ? /[^0-9.]/g : /[^0-9]/g, '');
+    if (allowDecimal) {
+      const [whole, ...rest] = v.split('.');
+      v = rest.length ? `${whole}.${rest.join('').slice(0, 1)}` : whole;
     }
-
-    if (focusField === 'reading') {
-      setReading(nextVal);
-    } else if (focusField === 'am') {
-      setAmUnits(nextVal);
-    } else if (focusField === 'pm') {
-      setPmUnits(nextVal);
-    } else if (focusField === 'carbs') {
-      // A typed total no longer matches the counted foods.
-      setCarbs(nextVal);
-      setMeal(null);
-    } else {
-      setExtraUnits(nextVal);
-    }
+    return v.replace(/^0+(?=\d)/, '').slice(0, maxLen);
   };
+
+  const inputRefs = { reading: useRef(null), am: useRef(null), pm: useRef(null), extra: useRef(null), carbs: useRef(null) };
+  const focusInput = (field) => inputRefs[field].current?.focus();
 
   const isExtremeLow = reading !== '' && parseFloat(reading) < 50;
   const isExtremeHigh = reading !== '' && parseFloat(reading) > 250;
@@ -235,25 +216,14 @@ export default function NewEntryView({
   const highStartPct = toPct(140);
   const markerPct = reading ? toPct(parseFloat(reading)) : null;
 
-  const focusLabel =
-    focusField === 'reading'
-      ? 'Reading'
-      : focusField === 'am'
-      ? 'Morning units'
-      : focusField === 'pm'
-      ? 'Evening units'
-      : focusField === 'carbs'
-      ? 'Carbs'
-      : 'Extra units';
-
   const doseCards = [
-    { field: 'am', label: 'Morning', value: amUnits },
-    { field: 'pm', label: 'Evening', value: pmUnits },
-    { field: 'extra', label: 'Extra', value: extraUnits },
+    { field: 'am', label: 'Morning', value: amUnits, set: setAmUnits },
+    { field: 'pm', label: 'Evening', value: pmUnits, set: setPmUnits },
+    { field: 'extra', label: 'Extra', value: extraUnits, set: setExtraUnits },
   ];
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity style={styles.iconBtn} onPress={onCancel} accessibilityLabel="Close">
@@ -348,7 +318,7 @@ export default function NewEntryView({
         {/* Reading */}
         <TouchableOpacity
           style={[styles.readingCard, focusField === 'reading' && styles.activeCardBorder]}
-          onPress={() => setFocusField('reading')}
+          onPress={() => focusInput('reading')}
           activeOpacity={0.8}
         >
           <View style={styles.readingTop}>
@@ -358,7 +328,19 @@ export default function NewEntryView({
             </View>
           </View>
           <View style={styles.readingValRow}>
-            <Text style={[styles.readingValue, !reading && styles.placeholderValue]}>{reading || '––'}</Text>
+            <TextInput
+              ref={inputRefs.reading}
+              style={[styles.readingValue, styles.numInput]}
+              value={reading}
+              onChangeText={(t) => setReading(cleanNumber(t, 4))}
+              onFocus={() => setFocusField('reading')}
+              keyboardType="number-pad"
+              placeholder="––"
+              placeholderTextColor={PLACEHOLDER}
+              autoFocus={!editingEntry}
+              maxLength={4}
+              accessibilityLabel="Reading in mg/dL"
+            />
             <Text style={styles.readingUnit}>mg/dL</Text>
           </View>
           <View style={styles.rangeBar}>
@@ -376,12 +358,23 @@ export default function NewEntryView({
             <TouchableOpacity
               key={d.field}
               style={[styles.doseCard, focusField === d.field && styles.activeCardBorder]}
-              onPress={() => setFocusField(d.field)}
+              onPress={() => focusInput(d.field)}
               activeOpacity={0.8}
             >
               <Text style={styles.doseLabel}>{d.label}</Text>
               <View style={styles.doseValRow}>
-                <Text style={[styles.doseValue, !d.value && styles.placeholderValue]}>{d.value || '––'}</Text>
+                <TextInput
+                  ref={inputRefs[d.field]}
+                  style={[styles.doseValue, styles.numInput]}
+                  value={d.value}
+                  onChangeText={(t) => d.set(cleanNumber(t, 2))}
+                  onFocus={() => setFocusField(d.field)}
+                  keyboardType="number-pad"
+                  placeholder="––"
+                  placeholderTextColor={PLACEHOLDER}
+                  maxLength={2}
+                  accessibilityLabel={`${d.label} insulin units`}
+                />
                 <Text style={styles.doseUnit}>u</Text>
               </View>
             </TouchableOpacity>
@@ -396,11 +389,26 @@ export default function NewEntryView({
         <View style={styles.carbRow}>
           <TouchableOpacity
             style={[styles.carbCard, focusField === 'carbs' && styles.activeCardBorder]}
-            onPress={() => setFocusField('carbs')}
+            onPress={() => focusInput('carbs')}
             activeOpacity={0.8}
           >
             <View style={styles.doseValRow}>
-              <Text style={[styles.doseValue, !carbs && styles.placeholderValue]}>{carbs || '––'}</Text>
+              <TextInput
+                ref={inputRefs.carbs}
+                style={[styles.doseValue, styles.numInput]}
+                value={carbs}
+                onChangeText={(t) => {
+                  // A typed total no longer matches the counted foods.
+                  setCarbs(cleanNumber(t, 5, true));
+                  setMeal(null);
+                }}
+                onFocus={() => setFocusField('carbs')}
+                keyboardType="decimal-pad"
+                placeholder="––"
+                placeholderTextColor={PLACEHOLDER}
+                maxLength={5}
+                accessibilityLabel="Carbs eaten in grams"
+              />
               <Text style={styles.doseUnit}>g</Text>
             </View>
             <Text style={styles.carbSub} numberOfLines={1}>
@@ -429,32 +437,8 @@ export default function NewEntryView({
         />
       </ScrollView>
 
-      {/* Keypad */}
-      <View style={styles.keypadWrapper}>
-        <View style={styles.keypadIndicator}>
-          <Text style={styles.keypadTypingText}>Typing into: {focusLabel}</Text>
-          <Text style={styles.keypadUnitHint}>
-            {focusField === 'reading' ? 'mg/dL' : focusField === 'carbs' ? 'grams' : 'units'}
-          </Text>
-        </View>
-
-        <View style={styles.keypadGrid}>
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'del'].map((k) => (
-            <TouchableOpacity
-              key={k}
-              style={[styles.keyBtn, k === 'del' && styles.delKeyBtn]}
-              onPress={() => handleKeyPress(k)}
-              accessibilityLabel={k === 'del' ? 'Delete' : k}
-            >
-              {k === 'del' ? (
-                <Feather name="delete" size={20} color={COLORS.ink} />
-              ) : (
-                <Text style={styles.keyText}>{k}</Text>
-              )}
-            </TouchableOpacity>
-          ))}
-        </View>
-
+      {/* Save */}
+      <View style={styles.footer}>
         <TouchableOpacity
           style={[styles.saveBtn, canSave ? styles.saveBtnActive : styles.saveBtnDisabled]}
           disabled={!canSave}
@@ -518,7 +502,7 @@ export default function NewEntryView({
           </View>
         </View>
       </Modal>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -560,7 +544,7 @@ const styles = StyleSheet.create({
   readingTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   readingValRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   readingValue: { fontSize: 52, fontWeight: '800', color: COLORS.ink, letterSpacing: -2 },
-  placeholderValue: { color: '#C9D0D5' },
+  numInput: { padding: 0, margin: 0, minWidth: 40 },
   readingUnit: { fontSize: 16, fontWeight: '600', color: COLORS.muted },
   statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   statusText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.3 },
@@ -584,15 +568,8 @@ const styles = StyleSheet.create({
   carbOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: COLORS.bg, zIndex: 50, elevation: 50 },
   noteInput: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, fontWeight: '500', color: COLORS.ink, minHeight: 52, textAlignVertical: 'top' },
 
-  keypadWrapper: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 12 },
-  keypadIndicator: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4, marginBottom: 8 },
-  keypadTypingText: { fontSize: 12, fontWeight: '700', color: COLORS.ink },
-  keypadUnitHint: { fontSize: 12, fontWeight: '600', color: COLORS.muted },
-  keypadGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between' },
-  keyBtn: { width: '32.2%', height: 46, backgroundColor: COLORS.bg, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  keyText: { fontSize: 21, fontWeight: '700', color: COLORS.ink },
-  delKeyBtn: { backgroundColor: COLORS.track },
-  saveBtn: { height: 54, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
+  footer: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 12 },
+  saveBtn: { height: 54, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   saveBtnActive: { backgroundColor: COLORS.accent },
   saveBtnDisabled: { backgroundColor: COLORS.track },
   saveText: { fontSize: 16, fontWeight: '700' },

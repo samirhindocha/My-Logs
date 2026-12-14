@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, Modal, TextInput, TouchableOpacity, Alert } from 'react-native';
+import { StyleSheet, Text, View, Modal, TextInput, TouchableOpacity, Alert, KeyboardAvoidingView } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { parseDDMMYYYY, formatDDMMYYYY } from '../utils/storage';
 
@@ -39,7 +39,8 @@ export default function ExportModal({ visible, lastDoctorAppointment, onClose, o
 
   return (
     <Modal visible={visible} transparent animationType="fade">
-      <View style={styles.modalBackdrop}>
+      {/* Padding lifts the card above the keyboard so the end date stays visible. */}
+      <KeyboardAvoidingView style={styles.modalBackdrop} behavior="padding">
         <View style={styles.modalCard}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Export Logs</Text>
@@ -57,6 +58,7 @@ export default function ExportModal({ visible, lastDoctorAppointment, onClose, o
             style={styles.modalInput}
             value={startDate}
             placeholder="DD-MM-YYYY"
+            placeholderTextColor="#98A2B3"
             onChangeText={setStartDate}
           />
 
@@ -65,6 +67,7 @@ export default function ExportModal({ visible, lastDoctorAppointment, onClose, o
             style={styles.modalInput}
             value={endDate}
             placeholder="DD-MM-YYYY"
+            placeholderTextColor="#98A2B3"
             onChangeText={setEndDate}
           />
 
@@ -91,7 +94,7 @@ export default function ExportModal({ visible, lastDoctorAppointment, onClose, o
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -148,6 +151,9 @@ const styles = StyleSheet.create({
     padding: 10,
     fontSize: 14,
     fontWeight: '600',
+    // Set explicitly: without it Android uses the system text colour, which is
+    // white in dark mode and invisible on this white card.
+    color: '#101828',
     marginBottom: 12,
   },
   actionRow: {

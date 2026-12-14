@@ -8,7 +8,11 @@ import {
   Alert,
   Platform,
   Share,
+  Modal,
+  Pressable,
+  TextInput,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import { SLOTS, COLORS } from '../constants/theme';
 import { formatDateHeader, getReadingStatus } from '../utils/storage';
@@ -25,6 +29,25 @@ const SLOT_SHORT = {
   'Before Dinner': 'BD',
   'After Dinner': 'AD',
   '3 AM': '3AM',
+};
+// Period for the hero average, in days (0 = all time). Remembered between visits.
+const AVG_PERIOD_KEY = '@my_logs_avg_period_days_v1';
+const DEFAULT_AVG_DAYS = 90;
+const AVG_PERIOD_OPTIONS = [
+  { key: '90', label: 'Last 3 months' },
+  { key: '60', label: 'Last 2 months' },
+  { key: '30', label: 'Last 1 month' },
+  { key: '15', label: 'Last 15 days' },
+  { key: '7', label: 'Last 7 days' },
+  { key: '0', label: 'All time' },
+  { key: 'custom', label: 'Custom days…' },
+];
+const isPresetDays = (days) => AVG_PERIOD_OPTIONS.some((o) => o.key === String(days));
+// Short label for the period pill: "3 months", "15 days", "All time".
+const periodLabel = (days) => {
+  if (!days) return 'All time';
+  if (days % 30 === 0) return `${days / 30} month${days === 30 ? '' : 's'}`;
+  return `${days} day${days === 1 ? '' : 's'}`;
 };
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -60,8 +83,30 @@ export default function LogbookView({
 }) {
   const [selectedAvgSlot, setSelectedAvgSlot] = useState('Fasting');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [avgDays, setAvgDays] = useState(DEFAULT_AVG_DAYS);
+  const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
+  const [customDaysOpen, setCustomDaysOpen] = useState(false);
+  const [customDaysInput, setCustomDaysInput] = useState('');
+
+  // The chosen period is remembered (this view remounts after every edit).
+  useEffect(() => {
+    AsyncStorage.getItem(AVG_PERIOD_KEY)
+      .then((v) => {
+        const n = parseInt(v, 10);
+        if (!isNaN(n) && n >= 0) setAvgDays(n);
+      })
+      .catch(() => {});
+  }, []);
+  const chooseAvgDays = (n) => {
+    setAvgDays(n);
+    AsyncStorage.setItem(AVG_PERIOD_KEY, String(n)).catch(() => {});
+  };
+  const customDays = parseInt(customDaysInput, 10);
+  const canSaveCustomDays = customDays >= 1 && customDays <= 3650;
   const [slotFilter, setSlotFilter] = useState('All');
   const [filterModalOpen, setFilterModalOpen] = useState(false);
+  // Reading whose Edit / Hide / Delete sheet is open.
+  const [actionItem, setActionItem] = useState(null);
   const sectionListRef = useRef(null);
   const scrollTargetInfoRef = useRef(null);
 
@@ -123,9 +168,16 @@ export default function LogbookView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Dynamic slot average
+  // Dynamic slot average over the chosen period (today counts as day 1).
+  const avgCutoff = (() => {
+    if (!avgDays) return '';
+    const d = new Date();
+    d.setDate(d.getDate() - (avgDays - 1));
+    return toLocalIso(d);
+  })();
+  const inAvgPeriod = (e) => !avgCutoff || e.date >= avgCutoff;
   const slotMatches = entries.filter(
-    (e) => e.slot === selectedAvgSlot && e.reading && !e.isExtremeLow && !e.isExtremeHigh
+    (e) => e.slot === selectedAvgSlot && e.reading && !e.isExtremeLow && !e.isExtremeHigh && inAvgPeriod(e)
   );
   const avgValue = slotMatches.length
     ? Math.round(slotMatches.reduce((acc, c) => acc + Number(c.reading), 0) / slotMatches.length)
@@ -216,8 +268,9 @@ Before Dinner: ${pmDose}`;
   const slotAll = entries.filter(
     (e) => e.slot === selectedAvgSlot && e.reading !== '' && e.reading != null && !isNaN(e.reading)
   );
-  const inRangePct = slotAll.length
-    ? Math.round((slotAll.filter((e) => e.reading >= 70 && e.reading <= 140).length / slotAll.length) * 100)
+  const slotInPeriod = slotAll.filter(inAvgPeriod);
+  const inRangePct = slotInPeriod.length
+    ? Math.round((slotInPeriod.filter((e) => e.reading >= 70 && e.reading <= 140).length / slotInPeriod.length) * 100)
     : null;
   const weekBars = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
@@ -227,7 +280,7 @@ Before Dinner: ${pmDose}`;
     if (!dayVals.length) return { key: iso, height: 6, empty: true, today: i === 6 };
     const v = dayVals.reduce((a, b) => a + b, 0) / dayVals.length;
     const pct = Math.min(1, Math.max(0.1, (v - 40) / 220));
-    return { key: iso, height: Math.round(pct * 64), empty: false, today: i === 6 };
+    return { key: iso, height: Math.round(pct * 48), empty: false, today: i === 6 };
   });
 
   return (
@@ -253,16 +306,31 @@ Before Dinner: ${pmDose}`;
       <View style={styles.summary}>
         <View style={styles.hero}>
           <View style={styles.heroLeft}>
-            <TouchableOpacity style={styles.heroPill} onPress={() => setPickerOpen(true)}>
-              <Text style={styles.heroPillText}>{selectedAvgSlot} avg</Text>
-              <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
-            </TouchableOpacity>
+            <View style={styles.heroPillRow}>
+              <TouchableOpacity style={styles.heroPill} onPress={() => setPickerOpen(true)}>
+                <Text style={styles.heroPillText}>{selectedAvgSlot} avg</Text>
+                <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.heroPill}
+                onPress={() => setPeriodPickerOpen(true)}
+                accessibilityLabel={`Average period: ${periodLabel(avgDays)}. Change`}
+              >
+                <Feather name="calendar" size={12} color={COLORS.onAccent} />
+                <Text style={styles.heroPillText}>{periodLabel(avgDays)}</Text>
+                <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
+              </TouchableOpacity>
+            </View>
             <View style={styles.rowBaseline}>
               <Text style={styles.heroValue}>{avgValue}</Text>
               {avgValue !== '—' && <Text style={styles.heroUnit}> mg/dL</Text>}
             </View>
             <Text style={styles.heroSub}>
-              {inRangePct !== null ? `${inRangePct}% of readings in range` : 'No readings for this slot yet'}
+              {inRangePct !== null
+                ? `${inRangePct}% in range · ${slotInPeriod.length} reading${slotInPeriod.length === 1 ? '' : 's'}`
+                : avgDays
+                ? `No readings in the last ${periodLabel(avgDays)}`
+                : 'No readings for this slot yet'}
             </Text>
           </View>
           <View style={styles.heroBars} accessible={false}>
@@ -371,7 +439,13 @@ Before Dinner: ${pmDose}`;
           if (item.extra) doseMeta.push(`${item.extra}u Ext`);
 
           return (
-            <View style={[styles.card, item.hidden && styles.cardHidden]}>
+            <TouchableOpacity
+              style={[styles.card, item.hidden && styles.cardHidden]}
+              activeOpacity={0.7}
+              onPress={() => onEditEntry(item)}
+              onLongPress={() => setActionItem(item)}
+              accessibilityHint="Opens the reading to edit. Long-press for more actions."
+            >
               <View style={[styles.slotTag, { backgroundColor: status.bg }]}>
                 <Text style={[styles.slotTagText, { color: status.color }]}>{slotShort(item.slot)}</Text>
               </View>
@@ -409,7 +483,7 @@ Before Dinner: ${pmDose}`;
                 {item.note ? (
                   <View style={styles.cardNoteRow}>
                     <Feather name="file-text" size={11} color={COLORS.muted} style={styles.cardNoteIcon} />
-                    <Text style={styles.cardNote} numberOfLines={2}>{item.note}</Text>
+                    <Text style={styles.cardNote} numberOfLines={1}>{item.note}</Text>
                   </View>
                 ) : null}
               </View>
@@ -419,25 +493,69 @@ Before Dinner: ${pmDose}`;
                 <Text style={[styles.cardStatus, { color: status.color }]}>{status.text}</Text>
               </View>
 
-              <View style={styles.actionColumn}>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => onEditEntry(item)} accessibilityLabel="Edit reading">
-                  <Feather name="edit-2" size={15} color={COLORS.muted} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.actionBtn}
-                  onPress={() => onToggleHideEntry(item.id)}
-                  accessibilityLabel={item.hidden ? 'Show reading' : 'Hide reading'}
-                >
-                  <Feather name={item.hidden ? 'eye-off' : 'eye'} size={15} color={COLORS.muted} />
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => handleDeletePress(item.id)} accessibilityLabel="Delete reading">
-                  <Feather name="trash-2" size={15} color={COLORS.danger} />
-                </TouchableOpacity>
-              </View>
-            </View>
+              <TouchableOpacity
+                style={styles.moreBtn}
+                onPress={() => setActionItem(item)}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
+                accessibilityLabel="More actions"
+              >
+                {item.hidden ? (
+                  <Feather name="eye-off" size={15} color={COLORS.muted} />
+                ) : (
+                  <Feather name="more-vertical" size={18} color={COLORS.muted} />
+                )}
+              </TouchableOpacity>
+            </TouchableOpacity>
           );
         }}
       />
+
+      {/* Edit / Hide / Delete for one reading */}
+      <Modal visible={!!actionItem} transparent animationType="slide" onRequestClose={() => setActionItem(null)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setActionItem(null)}>
+          <Pressable style={styles.actionSheet} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
+            {actionItem && (
+              <>
+                <Text style={styles.actionSheetTitle} numberOfLines={1}>
+                  {actionItem.slot} · {actionItem.reading} mg/dL
+                </Text>
+                <Text style={styles.actionSheetSub}>
+                  {formatDateHeader(actionItem.date)}
+                  {actionItem.time ? ` · ${actionItem.time}` : ''}
+                </Text>
+                {[
+                  { key: 'edit', icon: 'edit-2', label: 'Edit reading', color: COLORS.ink },
+                  {
+                    key: 'hide',
+                    icon: actionItem.hidden ? 'eye' : 'eye-off',
+                    label: actionItem.hidden ? 'Show in reports & trends' : 'Hide from reports & trends',
+                    color: COLORS.ink,
+                  },
+                  { key: 'delete', icon: 'trash-2', label: 'Delete reading', color: COLORS.danger },
+                ].map((a) => (
+                  <TouchableOpacity
+                    key={a.key}
+                    style={styles.actionRow}
+                    onPress={() => {
+                      const item = actionItem;
+                      setActionItem(null);
+                      if (a.key === 'edit') onEditEntry(item);
+                      else if (a.key === 'hide') onToggleHideEntry(item.id);
+                      else handleDeletePress(item.id);
+                    }}
+                  >
+                    <View style={[styles.actionIcon, a.key === 'delete' && styles.actionIconDanger]}>
+                      <Feather name={a.icon} size={17} color={a.color} />
+                    </View>
+                    <Text style={[styles.actionLabel, { color: a.color }]}>{a.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Avg Slot Picker */}
       <OptionSheet
@@ -451,6 +569,63 @@ Before Dinner: ${pmDose}`;
         }}
         onClose={() => setPickerOpen(false)}
       />
+
+      {/* Avg period picker */}
+      <OptionSheet
+        visible={periodPickerOpen}
+        title="Average over"
+        options={AVG_PERIOD_OPTIONS}
+        selected={isPresetDays(avgDays) ? String(avgDays) : 'custom'}
+        onSelect={(opt) => {
+          setPeriodPickerOpen(false);
+          if (opt.key === 'custom') {
+            setCustomDaysInput(isPresetDays(avgDays) ? '' : String(avgDays));
+            setCustomDaysOpen(true);
+          } else {
+            chooseAvgDays(parseInt(opt.key, 10));
+          }
+        }}
+        onClose={() => setPeriodPickerOpen(false)}
+      />
+
+      {/* Custom number of days */}
+      <Modal visible={customDaysOpen} transparent animationType="fade" onRequestClose={() => setCustomDaysOpen(false)}>
+        <Pressable style={styles.customDaysBackdrop} onPress={() => setCustomDaysOpen(false)}>
+          <Pressable style={styles.customDaysCard} onPress={() => {}}>
+            <Text style={styles.customDaysTitle}>Average over the last…</Text>
+            <View style={styles.customDaysRow}>
+              <TextInput
+                style={styles.customDaysInput}
+                value={customDaysInput}
+                onChangeText={(v) => setCustomDaysInput(v.replace(/[^0-9]/g, '').slice(0, 4))}
+                keyboardType="number-pad"
+                placeholder="45"
+                placeholderTextColor={COLORS.placeholder}
+                autoFocus
+                accessibilityLabel="Number of days"
+              />
+              <Text style={styles.customDaysUnit}>days</Text>
+            </View>
+            <View style={styles.customDaysActions}>
+              <TouchableOpacity style={styles.customDaysCancel} onPress={() => setCustomDaysOpen(false)}>
+                <Text style={styles.customDaysCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.customDaysSave, !canSaveCustomDays && styles.customDaysSaveDisabled]}
+                disabled={!canSaveCustomDays}
+                onPress={() => {
+                  chooseAvgDays(customDays);
+                  setCustomDaysOpen(false);
+                }}
+              >
+                <Text style={[styles.customDaysSaveText, !canSaveCustomDays && styles.customDaysSaveTextDisabled]}>
+                  Apply
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Filter */}
       <OptionSheet
@@ -481,16 +656,30 @@ const styles = StyleSheet.create({
   filterActiveDot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.accent, borderWidth: 1.5, borderColor: COLORS.surface },
 
   summary: { paddingHorizontal: 20, gap: 12 },
-  hero: { backgroundColor: COLORS.hero, borderRadius: 24, paddingVertical: 16, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
-  heroLeft: { flex: 1, gap: 6 },
-  heroPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999 },
-  heroPillText: { color: COLORS.onAccent, fontSize: 12.5, fontWeight: '600' },
+  hero: { backgroundColor: COLORS.hero, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  heroLeft: { flex: 1, gap: 4 },
+  heroPillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  customDaysBackdrop: { flex: 1, backgroundColor: COLORS.scrim, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  customDaysCard: { width: '100%', maxWidth: 340, backgroundColor: COLORS.surface, borderRadius: 22, padding: 20, gap: 14 },
+  customDaysTitle: { fontSize: 17, fontWeight: '800', color: COLORS.ink },
+  customDaysRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  customDaysInput: { flex: 1, height: 52, borderRadius: 14, borderWidth: 1.5, borderColor: COLORS.accent, paddingHorizontal: 14, fontSize: 22, fontWeight: '800', color: COLORS.ink },
+  customDaysUnit: { fontSize: 16, fontWeight: '700', color: COLORS.muted },
+  customDaysActions: { flexDirection: 'row', gap: 10 },
+  customDaysCancel: { flex: 1, height: 48, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  customDaysCancelText: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
+  customDaysSave: { flex: 1, height: 48, borderRadius: 14, backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center' },
+  customDaysSaveDisabled: { backgroundColor: COLORS.track },
+  customDaysSaveText: { fontSize: 15, fontWeight: '700', color: COLORS.onAccent },
+  customDaysSaveTextDisabled: { color: COLORS.muted },
+  heroPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  heroPillText: { color: COLORS.onAccent, fontSize: 12, fontWeight: '600' },
   rowBaseline: { flexDirection: 'row', alignItems: 'baseline' },
-  heroValue: { fontSize: 44, fontWeight: '800', color: COLORS.onAccent, letterSpacing: -1.5 },
-  heroUnit: { fontSize: 14, fontWeight: '600', color: COLORS.heroMuted },
-  heroSub: { fontSize: 12.5, fontWeight: '500', color: COLORS.heroMuted },
-  heroBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 5, height: 64, marginLeft: 12 },
-  heroBar: { width: 9, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.3)' },
+  heroValue: { fontSize: 34, fontWeight: '800', color: COLORS.onAccent, letterSpacing: -1 },
+  heroUnit: { fontSize: 13, fontWeight: '600', color: COLORS.heroMuted },
+  heroSub: { fontSize: 12, fontWeight: '500', color: COLORS.heroMuted },
+  heroBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 5, height: 48, marginLeft: 12 },
+  heroBar: { width: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.3)' },
   heroBarToday: { backgroundColor: COLORS.heroHighlight },
   heroBarEmpty: { backgroundColor: 'rgba(255,255,255,0.1)' },
 
@@ -514,11 +703,11 @@ const styles = StyleSheet.create({
   dayExportBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   dayExportText: { fontSize: 13, fontWeight: '600', color: COLORS.accent },
 
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 11, marginBottom: 8, gap: 10 },
+  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, paddingLeft: 10, paddingRight: 2, paddingVertical: 7, marginBottom: 6, gap: 10 },
   cardHidden: { opacity: 0.45 },
-  slotTag: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  slotTag: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   slotTagText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
-  cardMain: { flex: 1, minWidth: 0, gap: 2 },
+  cardMain: { flex: 1, minWidth: 0, gap: 1 },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cardTitle: { flexShrink: 1, fontSize: 14.5, fontWeight: '700', color: COLORS.ink },
   sourceBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 },
@@ -528,12 +717,21 @@ const styles = StyleSheet.create({
   carbChip: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: COLORS.accentSoft, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
   carbChipText: { fontSize: 10.5, fontWeight: '800', color: COLORS.accent },
   cardMeta: { fontSize: 12, fontWeight: '500', color: COLORS.muted },
-  cardNoteRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4, marginTop: 1 },
+  cardNoteRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4 },
   cardNoteIcon: { marginTop: 2 },
   cardNote: { flex: 1, fontSize: 11.5, fontWeight: '500', color: COLORS.muted, fontStyle: 'italic' },
   cardRight: { alignItems: 'flex-end' },
   cardValue: { fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
   cardStatus: { fontSize: 9.5, fontWeight: '700', letterSpacing: 0.3, marginTop: 1 },
-  actionColumn: { gap: 2, marginLeft: 2 },
-  actionBtn: { width: 30, height: 26, alignItems: 'center', justifyContent: 'center' },
+  moreBtn: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },
+
+  sheetBackdrop: { flex: 1, backgroundColor: COLORS.scrim, justifyContent: 'flex-end' },
+  actionSheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 28 },
+  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#D5DBD9', marginBottom: 12 },
+  actionSheetTitle: { fontSize: 18, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.3 },
+  actionSheetSub: { fontSize: 13, color: COLORS.muted, marginTop: 2, marginBottom: 10 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52 },
+  actionIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.chip, alignItems: 'center', justifyContent: 'center' },
+  actionIconDanger: { backgroundColor: '#FDECEA' },
+  actionLabel: { fontSize: 15, fontWeight: '600' },
 });

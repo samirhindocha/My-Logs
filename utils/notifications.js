@@ -78,16 +78,16 @@ const evaluateReminders = (entries = [], config = DEFAULT_CONFIG, now = new Date
   const notes = [];
   const nowMs = now.getTime();
 
-  // 1. Doctor Appointment Check (at 2.5 months / 75 days)
+  // 1. Doctor Appointment Check (at 3 months / 90 days, no earlier heads-up)
   if (config.lastDoctorAppointment) {
     const lastDate = new Date(config.lastDoctorAppointment);
     if (!isNaN(lastDate.getTime())) {
       const diffDays = Math.floor((nowMs - lastDate.getTime()) / (1000 * 86400));
-      if (diffDays >= 75) {
+      if (diffDays >= 90) {
         due.push({
           title: '🩺 Doctor Appointment Reminder',
           body: `It has been ${diffDays} days since your last appointment (${config.lastDoctorAppointment}). Please schedule your next visit.`,
-          summary: 'Doctor appointment overdue.',
+          summary: 'Doctor appointment due.',
         });
       }
     }
