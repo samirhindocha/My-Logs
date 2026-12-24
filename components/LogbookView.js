@@ -305,46 +305,48 @@ Before Dinner: ${pmDose}`;
       {/* Hero: slot average */}
       <View style={styles.summary}>
         <View style={styles.hero}>
-          <View style={styles.heroLeft}>
-            <View style={styles.heroPillRow}>
-              <TouchableOpacity style={styles.heroPill} onPress={() => setPickerOpen(true)}>
-                <Text style={styles.heroPillText}>{selectedAvgSlot} avg</Text>
-                <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.heroPill}
-                onPress={() => setPeriodPickerOpen(true)}
-                accessibilityLabel={`Average period: ${periodLabel(avgDays)}. Change`}
-              >
-                <Feather name="calendar" size={12} color={COLORS.onAccent} />
-                <Text style={styles.heroPillText}>{periodLabel(avgDays)}</Text>
-                <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
-              </TouchableOpacity>
-            </View>
-            <View style={styles.rowBaseline}>
-              <Text style={styles.heroValue}>{avgValue}</Text>
-              {avgValue !== '—' && <Text style={styles.heroUnit}> mg/dL</Text>}
-            </View>
-            <Text style={styles.heroSub}>
-              {inRangePct !== null
-                ? `${inRangePct}% in range · ${slotInPeriod.length} reading${slotInPeriod.length === 1 ? '' : 's'}`
-                : avgDays
-                ? `No readings in the last ${periodLabel(avgDays)}`
-                : 'No readings for this slot yet'}
-            </Text>
+          <View style={styles.heroPillRow}>
+            <TouchableOpacity style={styles.heroPill} onPress={() => setPickerOpen(true)}>
+              <Text style={styles.heroPillText} numberOfLines={1}>{selectedAvgSlot} avg</Text>
+              <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.heroPill}
+              onPress={() => setPeriodPickerOpen(true)}
+              accessibilityLabel={`Average period: ${periodLabel(avgDays)}. Change`}
+            >
+              <Feather name="calendar" size={12} color={COLORS.onAccent} />
+              <Text style={styles.heroPillText} numberOfLines={1}>{periodLabel(avgDays)}</Text>
+              <Feather name="chevron-down" size={14} color={COLORS.onAccent} />
+            </TouchableOpacity>
           </View>
-          <View style={styles.heroBars} accessible={false}>
-            {weekBars.map((b) => (
-              <View
-                key={b.key}
-                style={[
-                  styles.heroBar,
-                  { height: b.height },
-                  b.today && !b.empty && styles.heroBarToday,
-                  b.empty && styles.heroBarEmpty,
-                ]}
-              />
-            ))}
+          <View style={styles.heroBody}>
+            <View style={styles.heroLeft}>
+              <View style={styles.rowBaseline}>
+                <Text style={styles.heroValue}>{avgValue}</Text>
+                {avgValue !== '—' && <Text style={styles.heroUnit}> mg/dL</Text>}
+              </View>
+              <Text style={styles.heroSub}>
+                {inRangePct !== null
+                  ? `${inRangePct}% in range · ${slotInPeriod.length} reading${slotInPeriod.length === 1 ? '' : 's'}`
+                  : avgDays
+                  ? `No readings in the last ${periodLabel(avgDays)}`
+                  : 'No readings for this slot yet'}
+              </Text>
+            </View>
+            <View style={styles.heroBars} accessible={false}>
+              {weekBars.map((b) => (
+                <View
+                  key={b.key}
+                  style={[
+                    styles.heroBar,
+                    { height: b.height },
+                    b.today && !b.empty && styles.heroBarToday,
+                    b.empty && styles.heroBarEmpty,
+                  ]}
+                />
+              ))}
+            </View>
           </View>
         </View>
 
@@ -656,9 +658,10 @@ const styles = StyleSheet.create({
   filterActiveDot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.accent, borderWidth: 1.5, borderColor: COLORS.surface },
 
   summary: { paddingHorizontal: 20, gap: 12 },
-  hero: { backgroundColor: COLORS.hero, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  hero: { backgroundColor: COLORS.hero, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 16, gap: 4 },
+  heroBody: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   heroLeft: { flex: 1, gap: 4 },
-  heroPillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  heroPillRow: { flexDirection: 'row', gap: 6 },
   customDaysBackdrop: { flex: 1, backgroundColor: COLORS.scrim, alignItems: 'center', justifyContent: 'center', padding: 24 },
   customDaysCard: { width: '100%', maxWidth: 340, backgroundColor: COLORS.surface, borderRadius: 22, padding: 20, gap: 14 },
   customDaysTitle: { fontSize: 17, fontWeight: '800', color: COLORS.ink },
@@ -672,8 +675,8 @@ const styles = StyleSheet.create({
   customDaysSaveDisabled: { backgroundColor: COLORS.track },
   customDaysSaveText: { fontSize: 15, fontWeight: '700', color: COLORS.onAccent },
   customDaysSaveTextDisabled: { color: COLORS.muted },
-  heroPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-  heroPillText: { color: COLORS.onAccent, fontSize: 12, fontWeight: '600' },
+  heroPill: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  heroPillText: { flexShrink: 1, color: COLORS.onAccent, fontSize: 12, fontWeight: '600' },
   rowBaseline: { flexDirection: 'row', alignItems: 'baseline' },
   heroValue: { fontSize: 34, fontWeight: '800', color: COLORS.onAccent, letterSpacing: -1 },
   heroUnit: { fontSize: 13, fontWeight: '600', color: COLORS.heroMuted },

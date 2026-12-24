@@ -2,10 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, TextInput, BackHandler, ScrollView } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
-import { formatQty, round1 } from '../utils/carbs';
+import { SIZES, findServingSize, formatQty, round1, servingSizeGroups } from '../utils/carbs';
 
 const QTY_PRESETS = [0.5, 1, 1.5, 2, 3];
-const GRAMS = -1; // servingIdx meaning "type the weight in grams"
+const GRAMS = 'g'; // size meaning "type the weight in grams"
 
 // Bottom sheet for choosing how much of a food is on the plate. Drawn as an
 // overlay inside its parent (not a Modal) so it can sit on top of the food
@@ -17,7 +17,10 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
   const servings = food?.servings?.length ? food.servings : [['serving', 100]];
   const allowGrams = !!food && !food.perServingOnly;
 
-  const [servingIdx, setServingIdx] = useState(0);
+  const groups = servingSizeGroups(food);
+
+  const [groupIdx, setGroupIdx] = useState(0);
+  const [size, setSize] = useState('medium');
   const [qty, setQty] = useState(1);
   const [gramsInput, setGramsInput] = useState('');
   const [carbEditOpen, setCarbEditOpen] = useState(false);
@@ -25,17 +28,21 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
 
   useEffect(() => {
     if (!visible || !food) return;
+    // Starts on the food's default serving, or the one being edited.
+    const start =
+      (initial && findServingSize(groups, initial.serving, initial.grams)) ||
+      findServingSize(groups, servings[0][0], servings[0][1]) ||
+      { group: 0, size: 'medium' };
+    setGroupIdx(start.group);
+    setSize(start.size);
     if (initial && initial.serving === 'g') {
-      setServingIdx(GRAMS);
+      setSize(GRAMS);
       setGramsInput(String(round1(initial.grams * initial.qty)));
       setQty(1);
     } else if (initial) {
-      const idx = servings.findIndex(([label, g]) => label === initial.serving && g === initial.grams);
-      setServingIdx(idx >= 0 ? idx : 0);
       setQty(initial.qty || 1);
       setGramsInput('');
     } else {
-      setServingIdx(0);
       setQty(1);
       setGramsInput('');
     }
@@ -57,9 +64,11 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
 
   if (!visible || !food) return null;
 
-  const inGrams = servingIdx === GRAMS;
+  const inGrams = size === GRAMS;
+  const group = groups[groupIdx] || groups[0];
+  const [servingLabel, servingGrams] = group.sizes[inGrams ? 'medium' : size];
   const typedGrams = parseFloat(gramsInput) || 0;
-  const totalGrams = inGrams ? typedGrams : servings[servingIdx][1] * qty;
+  const totalGrams = inGrams ? typedGrams : servingGrams * qty;
   const per = (v) => round1(((v || 0) * totalGrams) / 100);
   const carbs = per(food.carbs);
   const fiber = per(food.fiber);
@@ -71,7 +80,7 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
   const handleConfirm = () => {
     if (!canConfirm) return;
     if (inGrams) onConfirm({ serving: 'g', grams: typedGrams, qty: 1 });
-    else onConfirm({ serving: servings[servingIdx][0], grams: servings[servingIdx][1], qty });
+    else onConfirm({ serving: servingLabel, grams: servingGrams, qty });
   };
 
   // Carbs are edited per the food's first serving (what the search list shows)
@@ -95,8 +104,15 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
     setCarbEditOpen(false);
   };
 
-  const sizeOptions = servings.map(([label, g], i) => ({ key: String(i), label, sub: food.perServingOnly ? '' : `${g} g`, idx: i }));
-  if (allowGrams) sizeOptions.push({ key: 'g', label: 'Grams', sub: 'type weight', idx: GRAMS });
+  const sizeOptions = SIZES.map((s) => {
+    const g = group.sizes[s][1];
+    return {
+      key: s,
+      label: s[0].toUpperCase() + s.slice(1),
+      sub: food.perServingOnly ? `${round1((food.carbs * g) / 100)} g carbs` : `${g} g`,
+    };
+  });
+  if (allowGrams) sizeOptions.push({ key: GRAMS, label: 'Grams', sub: 'type weight' });
 
   return (
     <View style={styles.overlay}>
@@ -168,15 +184,40 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
             </View>
           )}
 
-          <Text style={styles.label}>Size</Text>
+          {groups.length > 1 && (
+            <>
+              <Text style={styles.label}>Serving</Text>
+              <View style={styles.presetRow}>
+                {groups.map((gr, i) => {
+                  const active = !inGrams && groupIdx === i;
+                  return (
+                    <TouchableOpacity
+                      key={gr.label}
+                      style={[styles.preset, active && styles.presetActive]}
+                      onPress={() => {
+                        setGroupIdx(i);
+                        if (inGrams) setSize('medium');
+                      }}
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text style={[styles.presetText, active && styles.presetTextActive]} numberOfLines={1}>{gr.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </>
+          )}
+
+          <Text style={styles.label}>Size · {group.label}</Text>
           <View style={styles.sizeGrid}>
             {sizeOptions.map((opt) => {
-              const active = servingIdx === opt.idx;
+              const active = size === opt.key;
               return (
                 <TouchableOpacity
                   key={opt.key}
                   style={[styles.sizeBtn, active && styles.sizeBtnActive]}
-                  onPress={() => setServingIdx(opt.idx)}
+                  onPress={() => setSize(opt.key)}
+                  accessibilityState={{ selected: active }}
                 >
                   <Text style={styles.sizeLabel} numberOfLines={1}>{opt.label}</Text>
                   {opt.sub ? <Text style={styles.sizeSub}>{opt.sub}</Text> : null}
@@ -224,7 +265,7 @@ export default function PortionSheet({ visible, food, initial, isEditing, onConf
                   <Feather name="plus" size={20} color={COLORS.onAccent} />
                 </TouchableOpacity>
               </View>
-              <View style={styles.presetRow}>
+              <View style={[styles.presetRow, styles.qtyPresets]}>
                 {QTY_PRESETS.map((q) => (
                   <TouchableOpacity
                     key={q}
@@ -322,7 +363,8 @@ const styles = StyleSheet.create({
   qtyCenter: { flex: 1, alignItems: 'center' },
   qtyValue: { fontSize: 34, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.8 },
   qtySub: { fontSize: 12, color: COLORS.muted },
-  presetRow: { flexDirection: 'row', gap: 6, marginTop: 10 },
+  presetRow: { flexDirection: 'row', gap: 6 },
+  qtyPresets: { marginTop: 10 },
   preset: { flex: 1, height: 38, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
   presetActive: { backgroundColor: COLORS.ink, borderColor: COLORS.ink },
   presetText: { fontSize: 13, fontWeight: '700', color: COLORS.ink },

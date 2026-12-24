@@ -108,6 +108,66 @@ export const buildCustomFood = ({ name, servingLabel, grams, carbs, fiber }) => 
   };
 };
 
+export const SIZES = ['small', 'medium', 'large'];
+const SIZE_SCALE = { small: 0.75, medium: 1, large: 1.25 };
+
+// Gives every food a small, medium and large size. Returns one group per kind
+// of serving (katori, cup, piece…): { label, sizes: { small, medium, large } },
+// each size being a [label, grams] serving. The listed serving is the medium
+// one and keeps its label; the other two are estimated from its weight unless
+// the food lists its own (e.g. roti: small 30 g, large 60 g).
+export const servingSizeGroups = (food) => {
+  const servings = food?.servings?.length ? food.servings : [['serving', 100]];
+  const listed = {};
+  const units = [];
+  servings.forEach((s) => {
+    // "small", "medium (pulp)" are sizes; "small bowl" is a kind of serving.
+    const m = /^(small|medium|large)(\s*\(.*\))?$/i.exec(s[0].trim());
+    if (m) listed[m[1].toLowerCase()] = s;
+    else units.push(s);
+  });
+
+  const scaled = (grams, size) => {
+    const g = grams * SIZE_SCALE[size];
+    return g < 20 ? round1(g) : Math.round(g);
+  };
+  const makeGroup = (label, medium, own = {}) => {
+    // "small 10 pieces" or "small small bowl" would read wrong.
+    const awkward = /\d|½|tbsp|tsp|^(small|medium|large)\b/i.test(label);
+    const name = (size) => (!label ? size : awkward ? `${size} portion` : `${size} ${label}`);
+    return {
+      label: label || 'piece',
+      sizes: {
+        small: own.small || [name('small'), scaled(medium[1], 'small')],
+        medium,
+        large: own.large || [name('large'), scaled(medium[1], 'large')],
+      },
+    };
+  };
+
+  const hasListed = Object.keys(listed).length > 0;
+  // A lone "small"/"large" next to one other serving is a size of that serving.
+  if (hasListed && !listed.medium && units.length) {
+    return units.map((s, i) => makeGroup(s[0], s, i === 0 ? listed : {}));
+  }
+  const groups = units.map((s) => makeGroup(s[0], s));
+  if (hasListed) {
+    const known = listed.small ? 'small' : 'large';
+    const medium = listed.medium || ['medium', round1(listed[known][1] / SIZE_SCALE[known])];
+    groups.unshift(makeGroup('', medium, listed));
+  }
+  return groups;
+};
+
+// Which group and size a serving is, or null if the food has no such serving.
+export const findServingSize = (groups, label, grams) => {
+  for (let group = 0; group < groups.length; group += 1) {
+    const size = SIZES.find((s) => groups[group].sizes[s][0] === label && groups[group].sizes[s][1] === grams);
+    if (size) return { group, size };
+  }
+  return null;
+};
+
 const readJson = async (key, fallback) => {
   try {
     const raw = await AsyncStorage.getItem(key);
