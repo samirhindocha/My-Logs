@@ -16,6 +16,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import { SLOTS, COLORS } from '../constants/theme';
 import { formatDateHeader, getReadingStatus } from '../utils/storage';
+import { DEFAULT_TARGETS, classifyEntry, targetForSlot } from '../utils/targets';
 import { itemCarbs, describePortion } from '../utils/carbs';
 import BottomNav from './BottomNav';
 import OptionSheet from './OptionSheet';
@@ -72,6 +73,7 @@ const formatShortToday = () => {
 export default function LogbookView({
   entries = [],
   doctorVisits = [],
+  targets = DEFAULT_TARGETS,
   scrollOffsetRef,
   scrollTargetIdRef,
   onOpenExport,
@@ -263,14 +265,14 @@ Before Dinner: ${pmDose}`;
     );
   };
 
-  // Hero card extras for the selected slot: share of readings in the 70–140
-  // target, and the last 7 days' readings as a mini bar chart.
+  // Hero card extras for the selected slot: share of readings in the slot's
+  // target range, and the last 7 days' readings as a mini bar chart.
   const slotAll = entries.filter(
     (e) => e.slot === selectedAvgSlot && e.reading !== '' && e.reading != null && !isNaN(e.reading)
   );
   const slotInPeriod = slotAll.filter(inAvgPeriod);
   const inRangePct = slotInPeriod.length
-    ? Math.round((slotInPeriod.filter((e) => e.reading >= 70 && e.reading <= 140).length / slotInPeriod.length) * 100)
+    ? Math.round((slotInPeriod.filter((e) => classifyEntry(e, targets) === 'in').length / slotInPeriod.length) * 100)
     : null;
   const weekBars = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
@@ -433,7 +435,12 @@ Before Dinner: ${pmDose}`;
           </View>
         )}
         renderItem={({ item }) => {
-          const status = getReadingStatus(item.reading, item.isExtremeLow, item.isExtremeHigh);
+          const status = getReadingStatus(
+            item.reading,
+            item.isExtremeLow,
+            item.isExtremeHigh,
+            targetForSlot(targets, item.slot)
+          );
           const doseMeta = [];
           if (item.time) doseMeta.push(item.time);
           if (item.am) doseMeta.push(`${item.am}u AM`);

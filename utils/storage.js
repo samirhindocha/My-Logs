@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEY } from '../constants/theme';
+import { DEFAULT_TARGETS } from './targets';
 
 export const getStoredEntries = async () => {
   try {
@@ -18,6 +19,12 @@ export const saveStoredEntries = async (data) => {
     console.error('Storage write error', err);
   }
 };
+
+// The dose a new reading starts from: the entry with the latest date that has a morning
+// or evening dose. Can't rely on list order alone, since imports and back-dated readings
+// are also added to the front; on the same date the most recently added one wins.
+export const findLatestDoseEntry = (entries = []) =>
+  entries.reduce((latest, e) => ((e.am || e.pm) && (!latest || e.date > latest.date) ? e : latest), null);
 
 export const formatDateHeader = (dateStr) => {
   if (!dateStr) return '';
@@ -75,8 +82,9 @@ export const formatDateDisplay = (dateObj) => {
   return isToday ? `Today · ${formatted}` : formatted;
 };
 
-// Automatic numerical + boolean flag threshold evaluation
-export const getReadingStatus = (value, isExtremeLow, isExtremeHigh) => {
+// Automatic numerical + boolean flag threshold evaluation. `range` is the slot's
+// target ({ low, high }, see utils/targets.js).
+export const getReadingStatus = (value, isExtremeLow, isExtremeHigh, range = DEFAULT_TARGETS.before) => {
   if (isExtremeLow) {
     return { text: 'EXTREME LOW', color: '#1E3A8A', bg: '#D6E2FF' };
   }
@@ -91,13 +99,13 @@ export const getReadingStatus = (value, isExtremeLow, isExtremeHigh) => {
   if (num < 50) {
     return { text: 'EXTREME LOW', color: '#1E3A8A', bg: '#D6E2FF' };
   }
-  if (num < 70) {
+  if (num < range.low) {
     return { text: 'LOW', color: '#1D4ED8', bg: '#E0E9FD' };
   }
   if (num > 250) {
     return { text: 'EXTREME HIGH', color: '#9A3412', bg: '#FBD9C4' };
   }
-  if (num > 140) {
+  if (num > range.high) {
     return { text: 'HIGH', color: '#C2410C', bg: '#FDEBDD' };
   }
 

@@ -3,11 +3,17 @@ import { StyleSheet, Text, View, TextInput, TouchableOpacity, Alert, ScrollView 
 import { Feather } from '@expo/vector-icons';
 import { SLOTS, COLORS } from '../constants/theme';
 import { DEFAULT_SLOT_TIME_WINDOWS } from '../utils/mySugrImport';
+import { getTargets, isValidRange, TARGET_MIN, TARGET_MAX } from '../utils/targets';
 import { parseDDMMYYYY, formatDDMMYYYY } from '../utils/storage';
 import BottomNav, { BOTTOM_NAV_HEIGHT } from './BottomNav';
 
 const CORE_SLOT_NAMES = SLOTS.filter((s) => s.name !== 'Custom').map((s) => s.name);
 const HHMM_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
+
+const TARGET_ROWS = [
+  { key: 'before', title: 'Fasting & before meals', sub: 'Also used for 3 AM' },
+  { key: 'after', title: 'After meals', sub: 'Also used for custom slots' },
+];
 
 // Settings page, one of the bottom-bar tabs.
 export default function SettingsView({
@@ -31,6 +37,15 @@ export default function SettingsView({
   const [missingDays, setMissingDays] = useState(config.missingSlotDaysThreshold || '20');
   const [sixReportsDays, setSixReportsDays] = useState(config.sixReportsReminderDays || '14');
   const [carbRatio, setCarbRatio] = useState(config.carbRatio ? String(config.carbRatio) : '');
+  // Kept as text while typing; checked and turned into numbers on save.
+  const [targetInputs, setTargetInputs] = useState(() => {
+    const { before, after } = getTargets(config);
+    const toText = (r) => ({ low: String(r.low), high: String(r.high) });
+    return { before: toText(before), after: toText(after) };
+  });
+  const updateTarget = (key, field, value) => {
+    setTargetInputs((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value.replace(/[^0-9]/g, '') } }));
+  };
   const [slotWindows, setSlotWindows] = useState({
     ...DEFAULT_SLOT_TIME_WINDOWS,
     ...(config.slotTimeWindows || {}),
@@ -71,6 +86,15 @@ export default function SettingsView({
   };
 
   const handleSave = () => {
+    const invalidTarget = TARGET_ROWS.find(({ key }) => !isValidRange(targetInputs[key]));
+    if (invalidTarget) {
+      Alert.alert(
+        'Check Target Range',
+        `"${invalidTarget.title}" needs a low number and a higher high number, between ${TARGET_MIN} and ${TARGET_MAX} mg/dL. Nothing was saved.`
+      );
+      return;
+    }
+
     const sanitizedWindows = {};
     CORE_SLOT_NAMES.forEach((slotName) => {
       const win = slotWindows[slotName] || {};
@@ -92,6 +116,7 @@ export default function SettingsView({
       sixReportsReminderDays: sixReportsDays.trim() || '14',
       slotTimeWindows: sanitizedWindows,
       carbRatio: ratio > 0 ? String(ratio) : '',
+      targets: getTargets({ targets: targetInputs }),
     });
     Alert.alert('Settings Saved', 'Your settings have been saved.');
   };
@@ -153,6 +178,33 @@ export default function SettingsView({
         </View>
         <Text style={styles.helperText}>
           Saved instantly. Each visit marks a line in the logbook to separate readings before and after a checkup. The appointment reminder (90 days) uses the most recent visit.
+        </Text>
+
+        {/* Target range */}
+        <Text style={styles.sectionTitle}>Target range (mg/dL)</Text>
+        <View style={styles.card}>
+          {TARGET_ROWS.map(({ key, title, sub }, i) => (
+            <View key={key} style={[styles.fieldRow, i < TARGET_ROWS.length - 1 && styles.rowDivider]}>
+              <View style={styles.fieldTextCol}>
+                <Text style={styles.fieldTitle}>{title}</Text>
+                <Text style={styles.fieldSub}>{sub}</Text>
+              </View>
+              {['low', 'high'].map((field) => (
+                <TextInput
+                  key={field}
+                  style={styles.smallInput}
+                  value={targetInputs[key][field]}
+                  keyboardType="number-pad"
+                  maxLength={3}
+                  onChangeText={(v) => updateTarget(key, field, v)}
+                  accessibilityLabel={`${title} target, ${field}`}
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+        <Text style={styles.helperText}>
+          Lowest and highest reading that count as in range. Use the numbers your doctor gave you. Changing them also re-colours past readings.
         </Text>
 
         {/* Reminders */}

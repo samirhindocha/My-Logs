@@ -15,7 +15,8 @@ import * as ImagePicker from 'expo-image-picker';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import { Feather } from '@expo/vector-icons';
 import { SLOTS, COLORS } from '../constants/theme';
-import { formatDateDisplay, getReadingStatus, parseDDMMYYYY, formatDDMMYYYY } from '../utils/storage';
+import { formatDateDisplay, getReadingStatus, parseDDMMYYYY, formatDDMMYYYY, findLatestDoseEntry } from '../utils/storage';
+import { DEFAULT_TARGETS, targetForSlot } from '../utils/targets';
 import { parseAccuChekDisplay } from '../utils/ocrParser';
 import CarbCounterView from './CarbCounterView';
 
@@ -32,6 +33,7 @@ export default function NewEntryView({
   onCancel,
   editingEntry = null,
   draft = null,
+  targets = DEFAULT_TARGETS,
   carbRatio,
   onOpenImport,
 }) {
@@ -51,9 +53,9 @@ export default function NewEntryView({
   const [focusField, setFocusField] = useState('reading');
   const [reading, setReading] = useState(editingEntry ? String(editingEntry.reading ?? '') : '');
 
-  const lastEntryWithUnits = [...existingEntries].reverse().find((e) => e.am || e.pm || e.extra);
-  const [amUnits, setAmUnits] = useState(editingEntry ? editingEntry.am || '' : lastEntryWithUnits?.am || '');
-  const [pmUnits, setPmUnits] = useState(editingEntry ? editingEntry.pm || '' : lastEntryWithUnits?.pm || '');
+  const lastEntryWithUnits = findLatestDoseEntry(existingEntries);
+  const [amUnits, setAmUnits] = useState(editingEntry ? editingEntry.am || '' : String(lastEntryWithUnits?.am || ''));
+  const [pmUnits, setPmUnits] = useState(editingEntry ? editingEntry.pm || '' : String(lastEntryWithUnits?.pm || ''));
   const [extraUnits, setExtraUnits] = useState(editingEntry ? editingEntry.extra || '' : '');
   const [note, setNote] = useState(editingEntry ? editingEntry.note || '' : '');
 
@@ -157,7 +159,8 @@ export default function NewEntryView({
 
   const isExtremeLow = reading !== '' && parseFloat(reading) < 50;
   const isExtremeHigh = reading !== '' && parseFloat(reading) > 250;
-  const status = getReadingStatus(reading, isExtremeLow, isExtremeHigh);
+  const targetRange = targetForSlot(targets, selectedSlot);
+  const status = getReadingStatus(reading, isExtremeLow, isExtremeHigh, targetRange);
   const canSave = reading.length > 0;
 
   const handleSave = () => {
@@ -212,8 +215,8 @@ export default function NewEntryView({
   const RANGE_MIN = 40;
   const RANGE_MAX = 300;
   const toPct = (v) => Math.min(100, Math.max(0, ((v - RANGE_MIN) / (RANGE_MAX - RANGE_MIN)) * 100));
-  const lowEndPct = toPct(70);
-  const highStartPct = toPct(140);
+  const lowEndPct = toPct(targetRange.low);
+  const highStartPct = toPct(targetRange.high);
   const markerPct = reading ? toPct(parseFloat(reading)) : null;
 
   const doseCards = [
@@ -381,7 +384,7 @@ export default function NewEntryView({
           ))}
         </View>
         <Text style={styles.helperText}>
-          Units auto-fill from your previous entry. Values below 50 or above 250 are flagged as extreme.
+          Units auto-fill from your latest logged dose; check them before saving. Values below 50 or above 250 are flagged as extreme.
         </Text>
 
         {/* Carbs */}

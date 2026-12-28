@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { DEFAULT_SLOT_TIME_WINDOWS } from './mySugrImport';
+import { DEFAULT_TARGETS } from './targets';
 
 export const CONFIG_STORAGE_KEY = '@my_logs_app_config_v1';
 
@@ -11,6 +12,7 @@ export const DEFAULT_CONFIG = {
   sixReportsReminderDays: '15',
   slotTimeWindows: DEFAULT_SLOT_TIME_WINDOWS,
   carbRatio: '',
+  targets: DEFAULT_TARGETS,
 };
 
 Notifications.setNotificationHandler({

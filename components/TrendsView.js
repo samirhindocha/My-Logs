@@ -9,9 +9,12 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { SLOTS, COLORS } from '../constants/theme';
 import { getReadingStatus } from '../utils/storage';
+import { DEFAULT_TARGETS, classifyEntry, targetForSlot } from '../utils/targets';
+import { buildInsights } from '../utils/insights';
 import BottomNav from './BottomNav';
 import OptionSheet from './OptionSheet';
 import LabsCard from './LabsCard';
+import InsightsCard from './InsightsCard';
 
 const PERIOD_OPTIONS = [
   { label: 'Last 5 days', days: 5 },
@@ -22,7 +25,13 @@ const PERIOD_OPTIONS = [
   { label: 'Last 3 months', days: 90 },
 ];
 
-const Y_AXIS_LEVELS = [250, 200, 140, 100, 70];
+// Y-axis lines: the target limits first, then round numbers wherever a label still fits.
+const MIN_LEVEL_GAP = 28; // mg/dL, about one label height on the chart
+const getYAxisLevels = ({ before, after }) =>
+  [before.low, before.high, after.high, after.low, 250, 200, 100].reduce(
+    (levels, v) => (levels.every((l) => Math.abs(l - v) >= MIN_LEVEL_GAP) ? [...levels, v] : levels),
+    []
+  );
 const Y_AXIS_WIDTH = 30;
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -38,6 +47,7 @@ const formatAxisDate = (dateStr) => {
 export default function TrendsView({
   entries = [],
   labRecords = [],
+  targets = DEFAULT_TARGETS,
   onAddLabRecord,
   onDeleteLabRecord,
   onNavigate,
@@ -102,8 +112,9 @@ export default function TrendsView({
     return chartHeight - ((clamped - yMin) / (yMax - yMin)) * chartHeight;
   };
 
-  const bandTop = getY(140);
-  const bandHeight = Math.max(14, getY(70) - getY(140));
+  const yAxisLevels = getYAxisLevels(targets);
+  const sameTargets = targets.before.low === targets.after.low && targets.before.high === targets.after.high;
+  const targetBands = sameTargets ? [targets.before] : [targets.after, targets.before];
 
   // X axis runs along the real calendar timeline, from the start of the selected
   // period through to today — so the plot always extends up to "today", even if
@@ -150,13 +161,14 @@ export default function TrendsView({
     return { x: getX(dateStr), text: formatAxisDate(dateStr) };
   });
 
-  // Share of all numeric readings in the period that sit in the 70–140 target.
-  const periodValues = periodEntries
+  // Share of all numeric readings in the period that sit in their slot's target range.
+  const periodLevels = periodEntries
     .filter((e) => e.reading !== '' && e.reading != null && !isNaN(e.reading))
-    .map((e) => Number(e.reading));
-  const inRangePct = periodValues.length
-    ? Math.round((periodValues.filter((v) => v >= 70 && v <= 140).length / periodValues.length) * 100)
+    .map((e) => classifyEntry(e, targets));
+  const inRangePct = periodLevels.length
+    ? Math.round((periodLevels.filter((l) => l === 'in').length / periodLevels.length) * 100)
     : null;
+  const insights = buildInsights(entries, targets, { cutoff: cutoffStr, days: selectedPeriod.days });
   const rangeSubtitle = `${formatShortDate(cutoffDate)} – ${formatShortDate(now)}`;
 
   return (
@@ -178,12 +190,17 @@ export default function TrendsView({
         <View style={styles.card}>
           <View style={styles.chartHeader}>
             <Text style={styles.cardTitle}>All readings</Text>
-            <Text style={styles.unitText}>mg/dL · target 70–140</Text>
+            <Text style={styles.unitText}>mg/dL{sameTargets ? ` · target ${targets.before.low}–${targets.before.high}` : ''}</Text>
           </View>
+          {!sameTargets && (
+            <Text style={styles.unitText}>
+              Target {targets.before.low}–{targets.before.high} · after meals {targets.after.low}–{targets.after.high}
+            </Text>
+          )}
 
           <View style={styles.chartRow}>
             <View style={[styles.yAxisLabels, { height: chartHeight }]}>
-              {Y_AXIS_LEVELS.map((level) => (
+              {yAxisLevels.map((level) => (
                 <Text key={level} style={[styles.axisLabelY, { top: getY(level) - 7 }]}>
                   {level}
                 </Text>
@@ -194,10 +211,19 @@ export default function TrendsView({
               style={[styles.chartArea, { height: chartHeight }]}
               onLayout={(e) => setPlotWidth(e.nativeEvent.layout.width)}
             >
-              {/* Target Range Band (70 - 140 mg/dL) */}
-              <View style={[styles.rangeBand, { top: bandTop, height: bandHeight }]} />
+              {/* Target range bands; the after-meal one is lighter when it differs */}
+              {targetBands.map((band, i) => (
+                <View
+                  key={i}
+                  style={[
+                    styles.rangeBand,
+                    { top: getY(band.high), height: getY(band.low) - getY(band.high) },
+                    i < targetBands.length - 1 && styles.rangeBandLight,
+                  ]}
+                />
+              ))}
 
-              {Y_AXIS_LEVELS.map((level) => (
+              {yAxisLevels.map((level) => (
                 <View key={level} style={[styles.gridLine, { top: getY(level) }]} />
               ))}
 
@@ -217,7 +243,7 @@ export default function TrendsView({
               ))}
 
               {chartPoints.map((pt, i) => {
-                const dotStatus = getReadingStatus(pt.reading);
+                const dotStatus = getReadingStatus(pt.reading, false, false, targetForSlot(targets, pt.slot));
                 return (
                   <View key={i} style={[styles.dotContainer, { left: pt.x - 6, top: pt.y - 6 }]}>
                     <View style={[styles.chartDot, { backgroundColor: dotStatus.color }]} />
@@ -257,6 +283,8 @@ export default function TrendsView({
           </View>
         </View>
 
+        <InsightsCard result={insights} periodLabel={selectedPeriod.label} />
+
         {/* Summary tiles */}
         <View style={styles.tileRow}>
           <View style={[styles.tile, styles.tileHero]}>
@@ -284,7 +312,7 @@ export default function TrendsView({
           <Text style={styles.cardTitle}>Average by time slot</Text>
           <View style={styles.slotsAvgList}>
             {slotAverages.map((slot) => {
-              const status = getReadingStatus(slot.avg);
+              const status = getReadingStatus(slot.avg, false, false, targetForSlot(targets, slot.name));
               const barPercent = slot.avg ? Math.min(100, Math.max(8, (slot.avg / 280) * 100)) : 0;
               return (
                 <View key={slot.name} style={styles.slotRow}>
@@ -365,6 +393,7 @@ const styles = StyleSheet.create({
   xAxisRow: { position: 'relative', height: 14 },
   axisLabelX: { position: 'absolute', width: 40, top: 0, fontSize: 10, fontWeight: '600', color: COLORS.muted, textAlign: 'center' },
   rangeBand: { position: 'absolute', left: 0, right: 0, backgroundColor: COLORS.accentSoft, borderRadius: 6 },
+  rangeBandLight: { opacity: 0.5 },
   gridLine: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: 'rgba(16,24,40,0.06)' },
   dotContainer: { position: 'absolute', width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
   chartDot: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, borderColor: COLORS.surface },

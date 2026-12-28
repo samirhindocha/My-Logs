@@ -14,6 +14,7 @@ import { parseMySugrCsv } from './utils/mySugrImport';
 import { parseFreeStyleCsv } from './utils/freeStyleImport';
 import { exportBackup, pickAndReadBackup } from './utils/backup';
 import { exportCarbData, restoreCarbData } from './utils/carbs';
+import { getTargets } from './utils/targets';
 import { loadLabRecords, saveLabRecords } from './utils/labs';
 import { MYSUGR_IMPORT_CUTOFF_KEY, LAST_IMPORT_KEY } from './constants/theme';
 import {
@@ -433,6 +434,8 @@ export default function App() {
     await exportLogsToPDF(entries, start, end);
   };
 
+  const targets = getTargets(config);
+
   if (!isReady) {
     return (
       <View style={styles.loadingContainer}>
@@ -449,6 +452,7 @@ export default function App() {
         <LogbookView
           entries={entries}
           doctorVisits={config.doctorVisits}
+          targets={targets}
           scrollOffsetRef={logScrollOffsetRef}
           scrollTargetIdRef={logScrollTargetIdRef}
           onOpenExport={() => setIsExportOpen(true)}
@@ -470,6 +474,7 @@ export default function App() {
         <TrendsView
           entries={entries}
           labRecords={labRecords}
+          targets={targets}
           onAddLabRecord={handleAddLabRecord}
           onDeleteLabRecord={handleDeleteLabRecord}
           onExportPDF={handleTrendsExportPDF}
@@ -497,6 +502,7 @@ export default function App() {
           existingEntries={entries}
           editingEntry={editingEntry}
           draft={entryDraft}
+          targets={targets}
           carbRatio={config.carbRatio}
           onSave={handleSaveEntry}
           onCancel={closeEntry}
