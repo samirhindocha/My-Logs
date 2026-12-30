@@ -17,7 +17,7 @@ import { Feather } from '@expo/vector-icons';
 import { SLOTS, COLORS } from '../constants/theme';
 import { formatDateHeader, getReadingStatus } from '../utils/storage';
 import { DEFAULT_TARGETS, classifyEntry, targetForSlot } from '../utils/targets';
-import { itemCarbs, describePortion } from '../utils/carbs';
+import { itemCarbs, describePortion, carbLogTitle, describeRecordFoods, formatClock } from '../utils/carbs';
 import BottomNav from './BottomNav';
 import OptionSheet from './OptionSheet';
 
@@ -72,6 +72,8 @@ const formatShortToday = () => {
 
 export default function LogbookView({
   entries = [],
+  carbLog = [],
+  onChangeCarbLog,
   doctorVisits = [],
   targets = DEFAULT_TARGETS,
   scrollOffsetRef,
@@ -124,13 +126,27 @@ export default function LogbookView({
     byDate[e.date] = byDate[e.date] || [];
     byDate[e.date].push(e);
   });
+  // Carbs saved without a reading that the user chose to show here, listed after
+  // the day's readings. Kept out of `entries`, so averages, reminders and
+  // reports only ever see readings. They have no slot, so only "All" shows them.
+  const carbsByDate = {};
+  if (slotFilter === 'All') {
+    carbLog.filter((r) => r.inLogbook).forEach((r) => {
+      const date = toLocalIso(new Date(r.at));
+      carbsByDate[date] = carbsByDate[date] || [];
+      carbsByDate[date].push({ id: r.id, carbRecord: r });
+    });
+  }
   const doctorVisitSet = new Set(doctorVisits);
   // A visit date with no logs that day still gets its own (empty) section, so
   // its divider shows up as a timeline anchor even without readings attached.
-  const dateKeys = Array.from(new Set([...Object.keys(byDate), ...doctorVisits])).sort((a, b) =>
+  const dateKeys = Array.from(new Set([...Object.keys(byDate), ...Object.keys(carbsByDate), ...doctorVisits])).sort((a, b) =>
     b.localeCompare(a)
   );
-  const sections = dateKeys.map((dateStr) => ({ dateStr, data: byDate[dateStr] || [] }));
+  const sections = dateKeys.map((dateStr) => ({
+    dateStr,
+    data: [...(byDate[dateStr] || []), ...(carbsByDate[dateStr] || [])],
+  }));
 
   // LogbookView fully unmounts/remounts whenever App.js swaps away to the edit
   // screen and back, so the SectionList has no native scroll memory of its own.
@@ -252,6 +268,22 @@ Before Dinner: ${pmDose}`;
     } catch (e) {
       Alert.alert('Export Day Report', reportText);
     }
+  };
+
+  const openCarbRecord = (record) => {
+    Alert.alert(
+      carbLogTitle(record),
+      `${formatClock(record.at)} · ${record.carbs} g carbs\n\n${describeRecordFoods(record)}`,
+      [
+        { text: 'Close', style: 'cancel' },
+        {
+          // Stays in the Carbs page's saved list.
+          text: 'Remove from logbook',
+          onPress: () => onChangeCarbLog(carbLog.map((r) => (r.id === record.id ? { ...r, inLogbook: false } : r))),
+        },
+      ],
+      { cancelable: true }
+    );
   };
 
   const handleDeletePress = (id) => {
@@ -407,7 +439,7 @@ Before Dinner: ${pmDose}`;
             </Text>
           </View>
         }
-        renderSectionHeader={({ section: { dateStr, data } }) => (
+        renderSectionHeader={({ section: { dateStr } }) => (
           <View>
             {doctorVisitSet.has(dateStr) && (
               <View style={styles.doctorVisitDivider}>
@@ -421,7 +453,7 @@ Before Dinner: ${pmDose}`;
             )}
             <View style={styles.dateGroupHeader}>
               <Text style={styles.dateGroupTitle}>{formatDateHeader(dateStr)}</Text>
-              {data.length > 0 && (
+              {byDate[dateStr] && (
                 <TouchableOpacity
                   style={styles.dayExportBtn}
                   onPress={() => handleExportSingleDay(dateStr)}
@@ -435,6 +467,33 @@ Before Dinner: ${pmDose}`;
           </View>
         )}
         renderItem={({ item }) => {
+          if (item.carbRecord) {
+            const record = item.carbRecord;
+            const foods = record.label ? record.items.map((x) => x.name).join(', ') : '';
+            return (
+              <TouchableOpacity
+                style={styles.card}
+                activeOpacity={0.7}
+                onPress={() => openCarbRecord(record)}
+                accessibilityHint="Shows the foods, with an option to remove it from the logbook."
+              >
+                <View style={[styles.slotTag, { backgroundColor: COLORS.accentSoft }]}>
+                  <Feather name="pie-chart" size={16} color={COLORS.accent} />
+                </View>
+                <View style={styles.cardMain}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>{carbLogTitle(record)}</Text>
+                  <Text style={styles.cardMeta} numberOfLines={1}>
+                    {formatClock(record.at)}
+                    {foods ? ` · ${foods}` : ''}
+                  </Text>
+                </View>
+                <View style={[styles.cardRight, styles.carbCardRight]}>
+                  <Text style={[styles.cardValue, { color: COLORS.accent }]}>{record.carbs} g</Text>
+                  <Text style={[styles.cardStatus, { color: COLORS.accent }]}>CARBS</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          }
           const status = getReadingStatus(
             item.reading,
             item.isExtremeLow,
@@ -731,6 +790,7 @@ const styles = StyleSheet.create({
   cardNoteIcon: { marginTop: 2 },
   cardNote: { flex: 1, fontSize: 11.5, fontWeight: '500', color: COLORS.muted, fontStyle: 'italic' },
   cardRight: { alignItems: 'flex-end' },
+  carbCardRight: { paddingRight: 10 },
   cardValue: { fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
   cardStatus: { fontSize: 9.5, fontWeight: '700', letterSpacing: 0.3, marginTop: 1 },
   moreBtn: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },

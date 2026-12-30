@@ -25,6 +25,9 @@ import {
   saveRecentFoodIds,
   saveCarbOverrides,
   saveFavouriteFoodIds,
+  carbLogTitle,
+  describeRecordFoods,
+  formatClock,
   toggleFavourite,
   setCarbOverride,
   pushRecent,
@@ -44,6 +47,19 @@ const formatShortToday = () => {
   return `${WEEKDAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_SHORT[d.getMonth()]}`;
 };
 
+// "Today, 1:05 PM" or "Tue, 3 Mar, 1:05 PM" (with the year when it isn't this one).
+const formatSavedAt = (iso) => {
+  const d = new Date(iso);
+  const now = new Date();
+  const time = formatClock(iso);
+  if (d.toDateString() === now.toDateString()) return `Today, ${time}`;
+  const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `${WEEKDAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_SHORT[d.getMonth()]}${year}, ${time}`;
+};
+
+const CARB_LOG_PREVIEW = 5;
+const EMPTY_SAVE_FORM = { id: null, label: '', amount: '', items: [], keepMeal: false, inLogbook: false };
+
 // The slot a meal eaten now most likely goes with (the reading taken before it).
 export const guessMealSlot = (date = new Date()) => {
   const h = date.getHours();
@@ -54,7 +70,7 @@ export const guessMealSlot = (date = new Date()) => {
 
 // Carb counter: a plate of foods with a running carb total.
 //
-// mode "tab":    the Carbs page in the bottom bar. Footer: Save meal / Log with reading.
+// mode "tab":    the Carbs page in the bottom bar. Footer: Save (on its own) / Log with reading.
 // mode "picker": opened from the reading form. Footer: Remove carbs / Use N g.
 //
 // The plate is controlled by the parent (items / onChangeItems) so it survives
@@ -71,6 +87,8 @@ export default function CarbCounterView({
   onNavigate,
   onAdd,
   onLogWithReading,
+  carbLog = [],
+  onChangeCarbLog, // saves the list; resolves to false if that failed
   // picker mode
   onDone,
   onCancel,
@@ -87,8 +105,10 @@ export default function CarbCounterView({
   const [editingKey, setEditingKey] = useState(null);
   const [slotPickerOpen, setSlotPickerOpen] = useState(false);
   const [mealsOpen, setMealsOpen] = useState(false);
-  const [nameModalOpen, setNameModalOpen] = useState(false);
-  const [mealName, setMealName] = useState('');
+  const [showAllLog, setShowAllLog] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  // What the save dialog holds; `id` is set when editing a saved record.
+  const [saveForm, setSaveForm] = useState(EMPTY_SAVE_FORM);
 
   useEffect(() => {
     let alive = true;
@@ -194,20 +214,11 @@ export default function CarbCounterView({
   };
 
   // ---- saved meals ----
-  const openSaveMeal = () => {
-    if (isEmpty) return;
-    setMealName('');
-    setNameModalOpen(true);
-  };
-  const saveMeal = () => {
-    const name = mealName.trim();
-    if (!name) return;
-    const meal = { id: `meal_${Date.now()}`, name, items: items.map(({ key, ...rest }) => rest) };
+  const addSavedMeal = (name, mealItems) => {
+    const meal = { id: `meal_${Date.now()}`, name, items: mealItems };
     const next = [meal, ...savedMeals.filter((m) => m.name.toLowerCase() !== name.toLowerCase())];
     setSavedMeals(next);
     saveSavedMeals(next);
-    setNameModalOpen(false);
-    Alert.alert('Meal saved', `"${name}" is in your saved meals.`);
   };
   const mealToItems = (meal) =>
     meal.items.map((it, i) => ({ ...it, key: `${it.foodId}_${Date.now()}_${i}` }));
@@ -240,6 +251,65 @@ export default function CarbCounterView({
       },
     ]);
   };
+
+  // ---- carbs saved on their own (no reading) ----
+  // With food on the plate the plate is saved; with none, an amount is typed in.
+  const openSaveCarbs = () => {
+    setSaveForm({ ...EMPTY_SAVE_FORM, items: items.map(({ key, ...rest }) => rest) });
+    setSaveOpen(true);
+  };
+  const editRecord = (record) => {
+    setSaveForm({ ...EMPTY_SAVE_FORM, id: record.id, label: record.label, amount: String(record.carbs), items: record.items, inLogbook: !!record.inLogbook });
+    setSaveOpen(true);
+  };
+  const formHasItems = saveForm.items.length > 0;
+  const formCarbs = formHasItems ? plateTotals(saveForm.items).carbs : round1(parseFloat(saveForm.amount) || 0);
+  const canSaveCarbs = formHasItems || formCarbs > 0;
+
+  const submitSaveCarbs = async () => {
+    if (!saveOpen || !canSaveCarbs) return;
+    setSaveOpen(false);
+    const { id, items: savedItems, keepMeal, inLogbook } = saveForm;
+    const label = saveForm.label.trim();
+    if (id) {
+      const edited = carbLog.map((r) => (r.id === id ? { ...r, label, carbs: formCarbs, inLogbook } : r));
+      if (!(await onChangeCarbLog(edited))) setSaveOpen(true);
+      return;
+    }
+    const now = new Date();
+    const record = { id: `carb_${now.getTime()}`, at: now.toISOString(), label, carbs: formCarbs, items: savedItems, inLogbook };
+    if (!(await onChangeCarbLog([record, ...carbLog]))) {
+      setSaveOpen(true);
+      return;
+    }
+    if (keepMeal && savedItems.length) addSavedMeal(carbLogTitle(record), savedItems);
+    if (savedItems.length) onChangeItems([]);
+  };
+  const deleteRecord = (record) => {
+    Alert.alert('Delete saved carbs', `Remove "${carbLogTitle(record)}" (${record.carbs} g)?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => onChangeCarbLog(carbLog.filter((r) => r.id !== record.id)) },
+    ]);
+  };
+  const openRecord = (record) => {
+    const buttons = [
+      { text: 'Close', style: 'cancel' },
+      { text: 'Edit', onPress: () => editRecord(record) },
+    ];
+    if (record.items.length) {
+      buttons.push({
+        text: 'Add to plate',
+        onPress: () => applySavedMeal({ name: carbLogTitle(record), items: record.items }),
+      });
+    }
+    Alert.alert(
+      carbLogTitle(record),
+      `${formatSavedAt(record.at)} · ${record.carbs} g carbs\n\n${describeRecordFoods(record)}`,
+      buttons,
+      { cancelable: true }
+    );
+  };
+  const shownLog = showAllLog ? carbLog : carbLog.slice(0, CARB_LOG_PREVIEW);
 
   return (
     <View style={styles.container}>
@@ -366,14 +436,58 @@ export default function CarbCounterView({
         <Text style={styles.disclaimer}>
           Carb values are typical figures and vary by recipe and portion. Tap a food to change its size.
         </Text>
+
+        {/* Carbs saved without a reading */}
+        {isTab && (
+          <>
+            <View style={styles.plateHeader}>
+              <Text style={styles.plateTitle}>Saved carbs</Text>
+              {carbLog.length > CARB_LOG_PREVIEW && (
+                <TouchableOpacity onPress={() => setShowAllLog(!showAllLog)} style={styles.clearBtn}>
+                  <Text style={styles.clearText}>{showAllLog ? 'Show less' : `Show all ${carbLog.length}`}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            {carbLog.length === 0 ? (
+              <Text style={styles.logEmpty}>
+                Nothing saved yet. Tap "Save" to keep a dish or a carb amount here without a reading.
+              </Text>
+            ) : (
+              shownLog.map((record) => (
+                <View key={record.id} style={styles.itemCard}>
+                  <TouchableOpacity style={styles.itemMain} onPress={() => openRecord(record)}>
+                    <Text style={styles.itemName} numberOfLines={1}>{carbLogTitle(record)}</Text>
+                    <Text style={styles.itemPortion} numberOfLines={1}>
+                      {formatSavedAt(record.at)}
+                      {record.inLogbook ? ' · In logbook' : ''}
+                      {record.label && record.items.length ? ` · ${record.items.map((x) => x.name).join(', ')}` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                  <Text style={styles.itemCarbs}>{record.carbs} g</Text>
+                  <TouchableOpacity
+                    style={styles.mealDelete}
+                    onPress={() => deleteRecord(record)}
+                    accessibilityLabel={`Delete ${carbLogTitle(record)}`}
+                  >
+                    <Feather name="trash-2" size={16} color={COLORS.danger} />
+                  </TouchableOpacity>
+                </View>
+              ))
+            )}
+          </>
+        )}
       </ScrollView>
 
       {/* Footer */}
       <View style={[styles.footer, isTab && { marginBottom: BOTTOM_NAV_HEIGHT }]}>
         {isTab ? (
           <>
-            <TouchableOpacity style={[styles.secondaryBtn, isEmpty && styles.btnDisabled]} disabled={isEmpty} onPress={openSaveMeal}>
-              <Text style={[styles.secondaryText, isEmpty && styles.textDisabled]}>Save meal</Text>
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={openSaveCarbs}
+              accessibilityLabel="Save carbs without a reading"
+            >
+              <Text style={styles.secondaryText}>Save</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.primaryBtn, isEmpty && styles.primaryDisabled]}
@@ -471,7 +585,7 @@ export default function CarbCounterView({
             <ScrollView contentContainerStyle={styles.sheetList}>
               {savedMeals.length === 0 ? (
                 <Text style={styles.sheetEmpty}>
-                  No saved meals yet. Build a plate you eat often and tap "Save meal" to reuse it in one tap.
+                  No saved meals yet. Build a plate you eat often on the Carbs page, tap "Save" and turn on "Also keep as a saved meal" to reuse it in one tap.
                 </Text>
               ) : (
                 savedMeals.map((meal) => {
@@ -497,33 +611,81 @@ export default function CarbCounterView({
         </View>
       </Modal>
 
-      {/* Name a meal */}
-      <Modal visible={nameModalOpen} transparent animationType="fade" onRequestClose={() => setNameModalOpen(false)}>
+      {/* Save carbs without a reading, or edit a saved record */}
+      <Modal visible={saveOpen} transparent animationType="fade" onRequestClose={() => setSaveOpen(false)}>
         <View style={styles.centerOverlay}>
           <View style={styles.nameCard}>
-            <Text style={styles.nameTitle}>Save meal</Text>
+            <Text style={styles.nameTitle}>{saveForm.id ? 'Edit saved carbs' : 'Save carbs'}</Text>
             <Text style={styles.nameSub}>
-              {items.length} item{items.length === 1 ? '' : 's'} · {totals.carbs} g carbs
+              {formHasItems
+                ? `${saveForm.items.length} item${saveForm.items.length === 1 ? '' : 's'} · ${formCarbs} g carbs`
+                : 'Enter the carbs in grams'}
+              {saveForm.id ? '' : ' · no reading needed'}
             </Text>
+            {!formHasItems && (
+              <TextInput
+                style={styles.nameInput}
+                value={saveForm.amount}
+                onChangeText={(t) => {
+                  const amount = t.replace(',', '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+                  setSaveForm((f) => ({ ...f, amount }));
+                }}
+                placeholder="Carbs (g)"
+                placeholderTextColor={COLORS.placeholder}
+                keyboardType="numeric"
+                maxLength={5}
+                autoFocus
+                accessibilityLabel="Carbs in grams"
+              />
+            )}
             <TextInput
               style={styles.nameInput}
-              value={mealName}
-              onChangeText={setMealName}
-              placeholder="e.g. Weekday lunch"
+              value={saveForm.label}
+              onChangeText={(label) => setSaveForm((f) => ({ ...f, label }))}
+              placeholder="Label (optional), e.g. Evening snack"
               placeholderTextColor={COLORS.placeholder}
-              autoFocus
-              onSubmitEditing={saveMeal}
+              autoFocus={formHasItems}
+              onSubmitEditing={submitSaveCarbs}
+              accessibilityLabel="Label"
             />
+            <TouchableOpacity
+              style={styles.keepRow}
+              onPress={() => setSaveForm((f) => ({ ...f, inLogbook: !f.inLogbook }))}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: saveForm.inLogbook }}
+            >
+              <Feather
+                name={saveForm.inLogbook ? 'check-square' : 'square'}
+                size={20}
+                color={saveForm.inLogbook ? COLORS.accent : COLORS.muted}
+              />
+              <Text style={styles.keepText}>Also show in Logbook</Text>
+            </TouchableOpacity>
+            {formHasItems && !saveForm.id && (
+              <TouchableOpacity
+                style={styles.keepRow}
+                onPress={() => setSaveForm((f) => ({ ...f, keepMeal: !f.keepMeal }))}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: saveForm.keepMeal }}
+              >
+                <Feather
+                  name={saveForm.keepMeal ? 'check-square' : 'square'}
+                  size={20}
+                  color={saveForm.keepMeal ? COLORS.accent : COLORS.muted}
+                />
+                <Text style={styles.keepText}>Also keep as a saved meal</Text>
+              </TouchableOpacity>
+            )}
             <View style={styles.nameBtnRow}>
-              <TouchableOpacity style={styles.nameCancel} onPress={() => setNameModalOpen(false)}>
+              <TouchableOpacity style={styles.nameCancel} onPress={() => setSaveOpen(false)}>
                 <Text style={styles.nameCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.nameSave, !mealName.trim() && styles.primaryDisabled]}
-                disabled={!mealName.trim()}
-                onPress={saveMeal}
+                style={[styles.nameSave, !canSaveCarbs && styles.primaryDisabled]}
+                disabled={!canSaveCarbs}
+                onPress={submitSaveCarbs}
               >
-                <Text style={[styles.nameSaveText, !mealName.trim() && styles.textDisabled]}>Save</Text>
+                <Text style={[styles.nameSaveText, !canSaveCarbs && styles.textDisabled]}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -588,13 +750,14 @@ const styles = StyleSheet.create({
 
   disclaimer: { fontSize: 11.5, color: COLORS.muted, lineHeight: 16, marginTop: 6 },
 
+  logEmpty: { fontSize: 13, color: COLORS.muted, lineHeight: 18 },
+
   footer: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border },
   secondaryBtn: { height: 52, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
   primaryBtn: { flex: 1, height: 52, borderRadius: 16, backgroundColor: COLORS.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   primaryDisabled: { backgroundColor: COLORS.track },
   primaryText: { fontSize: 15, fontWeight: '800', color: COLORS.onAccent },
-  btnDisabled: { opacity: 0.5 },
   textDisabled: { color: COLORS.muted },
 
   sheetOverlay: { flex: 1, justifyContent: 'flex-end' },
@@ -616,6 +779,8 @@ const styles = StyleSheet.create({
   nameTitle: { fontSize: 20, fontWeight: '800', color: COLORS.ink },
   nameSub: { fontSize: 13, color: COLORS.muted, marginTop: 4, marginBottom: 14 },
   nameInput: { height: 48, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, paddingHorizontal: 14, fontSize: 15, fontWeight: '600', color: COLORS.ink, marginBottom: 16 },
+  keepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, marginTop: -8, marginBottom: 8 },
+  keepText: { fontSize: 14, fontWeight: '600', color: COLORS.ink },
   nameBtnRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
   nameCancel: { height: 44, paddingHorizontal: 16, justifyContent: 'center' },
   nameCancelText: { fontSize: 14, fontWeight: '700', color: COLORS.muted },

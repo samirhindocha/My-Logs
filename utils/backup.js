@@ -1,6 +1,6 @@
 // Full backup/restore of everything the app persists: log entries, app config
 // (reminder settings + slot time windows), the mySugr import cutoff marker, and
-// the carb counter's own foods and saved meals, and lab HbA1c / weight records.
+// the carb counter's own foods, saved meals and saved carbs, and lab HbA1c / weight records.
 // Plain JSON file — no encryption.
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';

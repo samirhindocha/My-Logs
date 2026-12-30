@@ -10,6 +10,10 @@ export const RECENT_FOODS_KEY = '@my_logs_recent_foods_v1';
 export const CARB_OVERRIDES_KEY = '@my_logs_carb_overrides_v1';
 // Ids of foods the user starred; they're listed first in the food search.
 export const FAVOURITE_FOODS_KEY = '@my_logs_favourite_foods_v1';
+// Carbs saved on their own, without a reading, newest first:
+// { id, at (ISO time), label, carbs, items, inLogbook }. items is empty when the
+// amount was typed in; inLogbook also lists the record in the Logbook.
+export const CARB_LOG_KEY = '@my_logs_carb_log_v1';
 const MAX_RECENT = 15;
 
 export const round1 = (n) => Math.round(n * 10) / 10;
@@ -178,12 +182,15 @@ const readJson = async (key, fallback) => {
   }
 };
 
+export const loadCarbLog = () => readJson(CARB_LOG_KEY, []);
+
 export const loadCarbData = async () => ({
   customFoods: await readJson(CUSTOM_FOODS_KEY, []),
   savedMeals: await readJson(SAVED_MEALS_KEY, []),
   recentFoodIds: await readJson(RECENT_FOODS_KEY, []),
   carbOverrides: await readJson(CARB_OVERRIDES_KEY, {}),
   favouriteFoodIds: await readJson(FAVOURITE_FOODS_KEY, []),
+  carbLog: await loadCarbLog(),
 });
 
 export const saveCustomFoods = (list) => AsyncStorage.setItem(CUSTOM_FOODS_KEY, JSON.stringify(list));
@@ -191,6 +198,23 @@ export const saveSavedMeals = (list) => AsyncStorage.setItem(SAVED_MEALS_KEY, JS
 export const saveRecentFoodIds = (list) => AsyncStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(list));
 export const saveCarbOverrides = (map) => AsyncStorage.setItem(CARB_OVERRIDES_KEY, JSON.stringify(map));
 export const saveFavouriteFoodIds = (list) => AsyncStorage.setItem(FAVOURITE_FOODS_KEY, JSON.stringify(list));
+export const saveCarbLog = (list) => AsyncStorage.setItem(CARB_LOG_KEY, JSON.stringify(list));
+
+// The user's label, or the food names when there is none.
+export const carbLogTitle = (record) =>
+  record.label || record.items.map((it) => it.name).join(', ') || 'Carbs';
+
+// The foods of a saved record, one per line.
+export const describeRecordFoods = (record) =>
+  record.items.map((it) => `• ${it.name} — ${describePortion(it)} — ${itemCarbs(it)} g`).join('\n') ||
+  'Carbs were typed in, not counted from foods.';
+
+// "1:05 PM"
+export const formatClock = (iso) => {
+  const d = new Date(iso);
+  const h = d.getHours();
+  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
 
 export const toggleFavourite = (ids, foodId) =>
   ids.includes(foodId) ? ids.filter((id) => id !== foodId) : [...ids, foodId];
@@ -214,4 +238,5 @@ export const restoreCarbData = async (data) => {
   if (Array.isArray(data.recentFoodIds)) await saveRecentFoodIds(data.recentFoodIds);
   if (data.carbOverrides && typeof data.carbOverrides === 'object') await saveCarbOverrides(data.carbOverrides);
   if (Array.isArray(data.favouriteFoodIds)) await saveFavouriteFoodIds(data.favouriteFoodIds);
+  if (Array.isArray(data.carbLog)) await saveCarbLog(data.carbLog);
 };

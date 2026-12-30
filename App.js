@@ -13,7 +13,7 @@ import { exportLogsToPDF, exportLogsToDOCX } from './utils/exportReport';
 import { parseMySugrCsv } from './utils/mySugrImport';
 import { parseFreeStyleCsv } from './utils/freeStyleImport';
 import { exportBackup, pickAndReadBackup } from './utils/backup';
-import { exportCarbData, restoreCarbData } from './utils/carbs';
+import { exportCarbData, restoreCarbData, loadCarbLog, saveCarbLog } from './utils/carbs';
 import { getTargets } from './utils/targets';
 import { loadLabRecords, saveLabRecords } from './utils/labs';
 import { MYSUGR_IMPORT_CUTOFF_KEY, LAST_IMPORT_KEY } from './constants/theme';
@@ -43,6 +43,8 @@ export default function App() {
   entriesRef.current = entries;
   // The Carbs page's plate lives here so it survives switching pages.
   const [carbPlate, setCarbPlate] = useState([]);
+  // Carbs saved without a reading (see utils/carbs.js); some also show in the Logbook.
+  const [carbLog, setCarbLog] = useState([]);
   // Lab HbA1c results and weight measurements (see utils/labs.js).
   const [labRecords, setLabRecords] = useState([]);
   const [carbSlot, setCarbSlot] = useState(() => guessMealSlot());
@@ -77,6 +79,9 @@ export default function App() {
 
         const loadedLabs = await loadLabRecords();
         if (isMounted) setLabRecords(loadedLabs);
+
+        const loadedCarbLog = await loadCarbLog();
+        if (isMounted) setCarbLog(loadedCarbLog);
 
         const savedLastImport = await AsyncStorage.getItem(LAST_IMPORT_KEY);
         if (isMounted && savedLastImport) setLastImport(JSON.parse(savedLastImport));
@@ -152,6 +157,18 @@ export default function App() {
       openEntry({ entry: { ...existing, carbs: total, meal: carbPlate }, fromPlate: true });
     } else {
       openEntry({ draft: { slot: carbSlot, carbs: total, meal: carbPlate }, fromPlate: true });
+    }
+  };
+
+  const handleChangeCarbLog = async (next) => {
+    try {
+      await saveCarbLog(next);
+      setCarbLog(next);
+      return true;
+    } catch (err) {
+      console.warn('Carb log save error:', err);
+      Alert.alert('Save Failed', 'Could not update your saved carbs.');
+      return false;
     }
   };
 
@@ -385,6 +402,7 @@ export default function App() {
                 }
 
                 if (payload.carbData) await restoreCarbData(payload.carbData);
+                setCarbLog(await loadCarbLog());
 
                 // Backups made before lab records existed have none: keep the current ones then.
                 if (Array.isArray(payload.labRecords)) {
@@ -451,6 +469,8 @@ export default function App() {
       {view === 'log' && (
         <LogbookView
           entries={entries}
+          carbLog={carbLog}
+          onChangeCarbLog={handleChangeCarbLog}
           doctorVisits={config.doctorVisits}
           targets={targets}
           scrollOffsetRef={logScrollOffsetRef}
@@ -494,6 +514,8 @@ export default function App() {
           onNavigate={setView}
           onAdd={() => openEntry()}
           onLogWithReading={handleLogCarbsWithReading}
+          carbLog={carbLog}
+          onChangeCarbLog={handleChangeCarbLog}
         />
       )}
 
